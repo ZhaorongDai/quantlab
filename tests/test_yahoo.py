@@ -10,6 +10,7 @@ import pytest
 import requests
 
 from quantlab.acquisition import yahoo
+from quantlab.acquisition._support.inspector import SourceInspector
 from quantlab.acquisition.base import DataSourceRegistry
 from quantlab.acquisition.registry import convert, download_symbols, refresh_raw_tier
 from quantlab.dataset.config import DatasetConfig
@@ -108,11 +109,28 @@ def test_registry_download_resumes_then_converts_yahoo(acquisition_config, mock_
 
 
 def test_yahoo_defaults_end_date_to_exchange_today(acquisition_config):
-    config = acquisition_config(vendor="yahoo", symbols=("AAPL",), end_date=None)
+    config = acquisition_config(vendor="yahoo", symbols=("AAPL",), start_date=None, end_date=None)
 
     acq = yahoo.YahooAcquisition(config)
 
-    assert acq.config.end_date == datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+    assert config.end_date == datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+    assert config.start_date is not None
+    assert acq.config is config
+
+
+def test_inspector_coverage_after_download_with_default_dates(
+    acquisition_config, mock_yahoo_http,
+):
+    config = acquisition_config(
+        vendor="yahoo", symbols=("AAPL",), start_date=None, end_date=None,
+    )
+
+    result = download_symbols(DataSourceRegistry.get("yahoo"), config)
+    coverage = SourceInspector().coverage(config)
+
+    assert result.succeeded == ("AAPL",)
+    assert coverage["pending"] == 0
+    assert coverage["covered"] == 1
 
 
 def test_refresh_retries_yahoo_429_and_5xx(tmp_path, mock_yahoo_http, monkeypatch):

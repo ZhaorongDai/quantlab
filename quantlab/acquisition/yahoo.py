@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Sequence
-from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -99,9 +98,9 @@ class YahooAcquisition(SymbolBatchAcquisition):
     RAW_COLUMNS = tuple(RAW_SCHEMA)
 
     def __init__(self, config: AcquisitionConfig):
-        super().__init__(replace(
-            config, end_date=config.end_date or datetime.now(EXCHANGE_TZ).date().isoformat(),
-        ))
+        if config.end_date is None:
+            config.end_date = datetime.now(EXCHANGE_TZ).date().isoformat()
+        super().__init__(config)
 
     def _fetch_page(self, symbols, start_date, end_date, page_token=None):
         """Fetch an inclusive window; Yahoo's upper timestamp bound is exclusive."""
