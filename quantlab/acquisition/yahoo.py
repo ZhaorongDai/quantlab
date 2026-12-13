@@ -40,9 +40,9 @@ def parse_chart(payload: dict, symbol: str) -> pl.DataFrame:
 
     Yahoo retroactively split-adjusts OHLCV. Reverse every reported split
     after each bar's session date to store unadjusted prices and volume.
-    Adjusted close and corporate actions are preserved unchanged. Bars
-    missing any OHLC value are omitted; volume and adjusted close can be
-    null.
+    Dividend amounts use the same unadjusted share scale, while adjusted close
+    and split factors are preserved unchanged. Bars missing any OHLC value are
+    omitted; volume and adjusted close can be null.
     """
     chart = payload["chart"]
     if error := chart.get("error"):
@@ -77,9 +77,10 @@ def parse_chart(payload: dict, symbol: str) -> pl.DataFrame:
         factor = prod(ratio for split_day, ratio in splits.items() if split_day > day)
         prices = [price * factor for price in bar[:4]]
         volume = bar[4] / factor if bar[4] is not None else None
+        dividend = dividends.get(day, 0.0) * factor
         rows.append((
             datetime.combine(day, time.min), symbol, "yahoo", *prices, volume,
-            value(adjusted, index), dividends.get(day, 0.0), splits.get(day, 1.0),
+            value(adjusted, index), dividend, splits.get(day, 1.0),
         ))
     return pl.DataFrame(rows, schema=RAW_SCHEMA, orient="row")
 

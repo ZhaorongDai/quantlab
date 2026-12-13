@@ -85,13 +85,25 @@ def test_parse_chart_joins_actions_and_omits_a_missing_bar():
     assert frame.to_dicts() == [
         {"timestamp": datetime(2024, 1, 2), "symbol": "AAPL", "vendor": "yahoo",
          "open": 102.0, "high": 102.0, "low": 102.0, "close": 102.0, "volume": 1002.0,
-         "adjClose": 101.0, "divCash": 0.25, "splitFactor": 1.0},
+         "adjClose": 101.0, "divCash": 1.0, "splitFactor": 1.0},
         {"timestamp": datetime(2024, 1, 4), "symbol": "AAPL", "vendor": "yahoo",
          "open": 104.0, "high": 104.0, "low": 104.0, "close": 104.0, "volume": 1004.0,
          "adjClose": None, "divCash": 0.0, "splitFactor": 4.0},
     ]
     with pytest.raises(ValueError, match="chart error"):
         yahoo.parse_chart({"chart": {"error": {"description": "bad symbol"}, "result": None}}, "AAPL")
+
+
+def test_dividends_use_the_unadjusted_split_scale():
+    payload = _chart([2, 4, 5])
+    payload["chart"]["result"][0]["events"]["dividends"] = {
+        "before": {"date": _epoch(2, 12), "amount": 0.25},
+        "after": {"date": _epoch(5, 12), "amount": 0.5},
+    }
+
+    frame = yahoo.parse_chart(payload, "AAPL")
+
+    assert frame["divCash"].to_list() == [1.0, 0.0, 0.5]
 
 
 def test_registry_download_resumes_then_converts_yahoo(acquisition_config, mock_yahoo_http, tmp_path):
