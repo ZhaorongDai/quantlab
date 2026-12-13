@@ -33,7 +33,6 @@ RAW_SCHEMA = {
     "factor": pl.String,
     "value": pl.Float64,
 }
-_DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _DAILY_DATE = re.compile(r"[0-9]{8}")
 
 
@@ -96,13 +95,6 @@ class KenFrenchAcquisition(SymbolBatchAcquisition):
     @property
     def _data_type(self) -> str:
         return DATA_TYPE
-
-    def _validate_symbols(self, symbols: Sequence[str]) -> list[str]:
-        datasets = list(map(str, symbols))
-        for dataset in datasets:
-            if not _DATASET_NAME.fullmatch(dataset):
-                raise ValueError(f"Invalid Kenneth French dataset name: {dataset!r}")
-        return datasets
 
     def _batches(self, symbols):
         for symbol in symbols:

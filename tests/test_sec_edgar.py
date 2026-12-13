@@ -288,7 +288,10 @@ def mock_sec_xbrl_http(monkeypatch):
         elif url == f"{sec_edgar.COMPANY_FACTS_URL}/CIK0000000999.json":
             return HttpResponse(404, b"Not Found")
         else:
-            assert url in {f"{sec_edgar.COMPANY_FACTS_URL}/CIK{cik:010}.json" for cik in (123, 456, 789)}
+            assert url in {
+                f"{sec_edgar.COMPANY_FACTS_URL}/CIK{cik:010}.json"
+                for cik in (123, 456, 789, 320193)
+            }
             payload = facts
         return HttpResponse(200, json.dumps(payload).encode())
 
@@ -329,6 +332,44 @@ def test_xbrl_registry_resolves_ciks_and_caches_ticker_directory(tmp_path, mock_
     assert aapl["taxonomy"].to_list() == ["us-gaap", "us-gaap", "dei"]
     assert aapl["start"].to_list() == ["2023-10-01", None, None]
     assert aapl["fy"].to_list() == [2024, None, None]
+
+
+def test_inspector_coverage_accepts_downloaded_company_facts_cik(
+    tmp_path, mock_sec_xbrl_http,
+):
+    from quantlab.acquisition._support.inspector import SourceInspector
+    from quantlab.acquisition.base import DataSourceRegistry
+    from quantlab.acquisition.registry import download_symbols
+    from quantlab.config import set_data_root
+
+    set_data_root(tmp_path)
+    source = DataSourceRegistry.get("sec_edgar")
+    config = source.config_factory_for("us_equity", "1d", "xbrl_facts")(
+        symbols=("0000320193",), start_date="2024-01-01", end_date="2024-01-31",
+    )
+    assert config.kwargs["data_type"] == "xbrl_facts"
+    assert sec_edgar.SecEdgarXbrlAcquisition(config)._coverage.data_type == "xbrl_facts"
+    assert download_symbols(source, config).succeeded == ("0000320193",)
+
+    report = SourceInspector().coverage(config)
+
+    assert report["pending"] == 0
+    assert report["covered"] == 1
+
+
+@pytest.mark.parametrize("symbol", ("00000000000", "0"))
+def test_xbrl_validation_rejects_invalid_numeric_ciks(
+    acquisition_config, mock_sec_xbrl_http, symbol,
+):
+    from quantlab.acquisition._support.inspector import SourceInspector
+
+    config = acquisition_config(
+        vendor="sec_edgar", symbols=(symbol,), kwargs={"data_type": "xbrl_facts"},
+    )
+    with pytest.raises(ValueError, match="nonzero SEC CIK"):
+        sec_edgar.SecEdgarXbrlAcquisition(config).download()
+    with pytest.raises(ValueError, match="nonzero SEC CIK"):
+        SourceInspector().coverage(config)
 
 
 def test_xbrl_retry_empty_company_and_unknown_ticker(acquisition_config, mock_sec_xbrl_http):

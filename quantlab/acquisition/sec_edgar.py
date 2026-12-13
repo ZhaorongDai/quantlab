@@ -44,7 +44,6 @@ from __future__ import annotations
 import gzip
 import json
 import os
-import re
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -354,16 +353,6 @@ class SecEdgarXbrlAcquisition(SymbolBatchAcquisition):
     @property
     def _data_type(self) -> str:
         return XBRL_DATA_TYPE
-
-    def _validate_symbols(self, symbols: Sequence[str]) -> list[str]:
-        identifiers = list(map(str, symbols))
-        for symbol in identifiers:
-            if re.fullmatch(r"[0-9]+", symbol):
-                if len(symbol) > 10 or not int(symbol):
-                    raise ValueError(f"Invalid SEC CIK: {symbol!r}")
-            else:
-                super()._validate_symbols([symbol])
-        return identifiers
 
     def _batches(self, symbols):
         for symbol in symbols:

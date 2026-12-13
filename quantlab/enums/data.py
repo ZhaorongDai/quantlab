@@ -40,9 +40,10 @@ class BinanceCSVHeaders:
     ]
 
 
-#: The markets a dataset or acquisition can belong to. Shared by the config
+#: The markets a dataset or acquisition can belong to: US equities, crypto
+#: spot and China A-share equities (``cn_equity``). Shared by the config
 #: dataclasses, the config factories and the acquisition base class.
-Market = Literal["us_equity", "crypto_spot"]
+Market = Literal["us_equity", "crypto_spot", "cn_equity"]
 
 #: The acquisition frequency of a raw data tree: daily bars, minute bars or
 #: raw tick records.
@@ -188,3 +189,7 @@ TRADEABLE_TICKER_PATTERN = re.compile(
 )
 
 CRYPTO_SPOT_SYMBOL_PATTERN = re.compile(r"[A-Z0-9]+")
+
+KEN_FRENCH_DATASET_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+SEC_CIK_PATTERN = re.compile(r"[0-9]{1,10}")
+CN_EQUITY_SYMBOL_PATTERN = re.compile(r"(sh|sz)\.[0-9]{6}")

@@ -414,6 +414,8 @@ class SourceInspector:
             owner_label=f"{self.__class__.__name__}.browse_raw",
             raw_root=dataset_config.raw_data_dir_path,
             market=dataset_config.market,
+            vendor=dataset_config.vendor,
+            data_type=getattr(dataset_config, "data_type", None),
         )
         # A fresh reader per query, so this query's filter cannot affect a
         # later one.

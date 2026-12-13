@@ -144,5 +144,39 @@ def test_download_reports_http_error_and_rejects_unsafe_archive_names(tmp_path, 
     config = source.config_factory_for("us_equity", "1d", "factors")(symbols=("Missing_daily",))
     result = download_symbols(source, config)
     assert "404" in result.failures["Missing_daily"]
-    with pytest.raises(ValueError, match="Invalid Kenneth French dataset name"):
-        ken_french.KenFrenchAcquisition(config).download(["../example"])
+    with pytest.raises(ValueError, match="valid Kenneth French dataset name"):
+        ken_french.KenFrenchAcquisition(config).download(["../x"])
+
+
+def test_inspector_coverage_accepts_downloaded_ken_french_dataset(tmp_path, mock_ken_french_http):
+    from quantlab.acquisition._support.inspector import SourceInspector
+
+    set_data_root(tmp_path)
+    source = DataSourceRegistry.get("ken_french")
+    dataset = "F-F_Research_Data_Factors_daily"
+    config = source.config_factory_for("us_equity", "1d", "factors")(
+        symbols=(dataset,), start_date="2023-12-29", end_date="2024-01-02",
+    )
+    assert config.kwargs["data_type"] == "factors"
+    assert ken_french.KenFrenchAcquisition(config)._coverage.data_type == "factors"
+    assert download_symbols(source, config).succeeded == (dataset,)
+
+    report = SourceInspector().coverage(config)
+
+    assert report["pending"] == 0
+    assert report["covered"] == 1
+
+    dataset_config = DatasetConfig(
+        market="us_equity",
+        frequency="1d",
+        vendor="ken_french",
+        raw_data_dir_path=config.raw_data_dir_path,
+        zarr_file_path=str(tmp_path / "factors.zarr"),
+        start_date="2023-12-29",
+        end_date="2024-01-02",
+        kwargs={"data_type": "factors"},
+    )
+    raw = SourceInspector().browse_raw(
+        dataset_config, [dataset], "2023-12-29", "2024-01-02",
+    ).collect()
+    assert raw["symbol"].unique().to_list() == [dataset]

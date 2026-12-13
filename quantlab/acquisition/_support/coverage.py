@@ -26,7 +26,14 @@ from pathlib import Path
 from typing import Iterator, Sequence
 
 from quantlab.acquisition.config import AcquisitionConfig
-from quantlab.enums.data import CRYPTO_SPOT_SYMBOL_PATTERN, Market, TRADEABLE_TICKER_PATTERN
+from quantlab.enums.data import (
+    CN_EQUITY_SYMBOL_PATTERN,
+    CRYPTO_SPOT_SYMBOL_PATTERN,
+    KEN_FRENCH_DATASET_PATTERN,
+    Market,
+    SEC_CIK_PATTERN,
+    TRADEABLE_TICKER_PATTERN,
+)
 from quantlab.utils.atomic import write_json_atomically
 
 #: Filename of the failure manifest, written under ``watermark_root`` next to
@@ -713,23 +720,26 @@ class CoverageLedger:
             owner_label=self.owner_label,
             raw_root=self.config.raw_data_dir_path,
             market=self.config.market,
+            vendor=self.config.vendor,
+            data_type=self.data_type,
         )
 
 
 def validate_symbols(
     symbols: Sequence[str], *, owner_label: str, raw_root: str, market: Market = "us_equity",
+    vendor: str | None = None, data_type: str | None = None,
 ) -> list[str]:
-    """Reject any symbol that is not a well-formed ticker.
+    """Reject any symbol that does not match its source's identifier format.
 
     Call this before building a file path or a vendor request from a
     symbol supplied by a caller. A symbol is used in two risky places. It
     becomes a directory name under the raw data root, where ``/`` or ``..``
     would escape the root. It also becomes one item of a comma-separated
     ``symbols=`` request parameter, where an embedded comma would silently
-    change which symbols are requested. The pattern is the same one the
-    roster builder filters on, so every symbol the builder saves is accepted
-    here. It allows digits and up to two hyphenated suffixes (as in
-    ``BRK-B``), both of which real tickers use.
+    change which symbols are requested. Ordinary tickers use the same
+    compiled rule the roster builder filters on, including up to two
+    hyphenated suffixes (as in ``BRK-B``); source-specific identifiers use
+    their own narrower rules.
 
     Parameters
     ----------
@@ -741,7 +751,12 @@ def validate_symbols(
         The raw data directory named in the error message.
     market : Market, default "us_equity"
         Crypto spot uses concatenated asset pairs such as BTCUSDT and
-        1000SATSUSDT rather than the equity roster's ticker grammar.
+        1000SATSUSDT; China equities use ``sh.600000``-style codes.
+    vendor : str or None, default None
+        ``ken_french`` accepts dataset names, and ``sec_edgar`` accepts
+        nonzero numeric CIKs for ``xbrl_facts`` as well as ticker symbols.
+    data_type : str or None, default None
+        SEC product that determines whether a numeric symbol is a CIK.
 
     Returns
     -------
@@ -766,9 +781,30 @@ def validate_symbols(
     validated = []
     for symbol in symbols:
         text = str(symbol)
+        if vendor == "ken_french":
+            if not KEN_FRENCH_DATASET_PATTERN.fullmatch(text):
+                raise ValueError(
+                    f"{owner_label}: refusing to fetch {text!r} -- expected a valid Kenneth French dataset name."
+                )
+            validated.append(text)
+            continue
+        if vendor == "sec_edgar" and data_type == "xbrl_facts" and text.isdigit():
+            if not SEC_CIK_PATTERN.fullmatch(text) or int(text) == 0:
+                raise ValueError(
+                    f"{owner_label}: refusing to fetch {text!r} -- expected a nonzero SEC CIK of 1 to 10 digits."
+                )
+            validated.append(text)
+            continue
         if market == "crypto_spot":
             if not CRYPTO_SPOT_SYMBOL_PATTERN.fullmatch(text):
                 raise ValueError(f"{owner_label}: refusing to fetch {text!r} -- expected an uppercase alphanumeric spot pair.")
+            validated.append(text)
+            continue
+        if market == "cn_equity":
+            if not CN_EQUITY_SYMBOL_PATTERN.fullmatch(text):
+                raise ValueError(
+                    f"{owner_label}: refusing to fetch {text!r} -- expected a China equity code such as sh.600000 or sz.000001."
+                )
             validated.append(text)
             continue
         if not _TICKER_PATTERN.match(text):
