@@ -3,6 +3,7 @@
 import json
 from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
@@ -97,6 +98,14 @@ def test_registry_download_resumes_then_converts_stooq(acquisition_config, mock_
     assert panel["close"].sel(symbol="AAPL.US").values.tolist() == [102.0, 103.0, 104.0]
 
 
+def test_stooq_defaults_end_date_to_exchange_today(acquisition_config):
+    config = acquisition_config(vendor="stooq", symbols=("AAPL",), end_date=None)
+
+    acq = stooq.StooqAcquisition(config)
+
+    assert acq.config.end_date == datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+
+
 def test_refresh_retries_stooq_429_and_5xx(tmp_path, mock_stooq_http, monkeypatch):
     calls, statuses, _ = mock_stooq_http
     statuses.extend([429, 503])
@@ -110,6 +119,17 @@ def test_refresh_retries_stooq_429_and_5xx(tmp_path, mock_stooq_http, monkeypatc
     assert not refresh_raw_tier(source, tmp_path, end=date(2024, 1, 4), **options).failed
     assert calls[-1]["d1"] == "20240103"
     assert (tmp_path / "_watermarks" / "stooq" / "AAPL.json").exists()
+
+
+def test_refresh_without_end_date_does_not_write_open_ended_watermark(
+    tmp_path, mock_stooq_http,
+):
+    assert not refresh_raw_tier(
+        DataSourceRegistry.get("stooq"), tmp_path, symbols=["AAPL"], start="2024-01-01",
+    ).failed
+
+    watermark = json.loads((tmp_path / "_watermarks" / "stooq" / "AAPL.json").read_text())
+    assert watermark["last_date"] != "2100-01-01"
 
 
 def test_empty_stooq_window_has_no_shards_and_failed_symbol_has_no_watermark(

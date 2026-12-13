@@ -5,8 +5,10 @@ from __future__ import annotations
 import functools
 import io
 from collections.abc import Sequence
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import requests
@@ -25,6 +27,7 @@ RAW_SCHEMA = {
     "vendor": pl.String,
     **{name.lower(): pl.Float64 for name in CSV_FIELDS},
 }
+EXCHANGE_TZ = ZoneInfo("America/New_York")
 
 
 def parse_csv(text: str, symbol: str) -> pl.DataFrame:
@@ -63,6 +66,11 @@ class StooqAcquisition(SymbolBatchAcquisition):
     DEFAULT_BATCH_SIZE = 1
     RAW_SCHEMA = RAW_SCHEMA
     RAW_COLUMNS = tuple(RAW_SCHEMA)
+
+    def __init__(self, config: AcquisitionConfig):
+        super().__init__(replace(
+            config, end_date=config.end_date or datetime.now(EXCHANGE_TZ).date().isoformat(),
+        ))
 
     def _fetch_page(self, symbols, start_date, end_date, page_token=None):
         """Fetch an inclusive window, adding the US suffix to bare tickers."""

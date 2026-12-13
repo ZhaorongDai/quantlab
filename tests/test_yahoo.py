@@ -3,6 +3,7 @@
 import json
 from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
@@ -106,6 +107,14 @@ def test_registry_download_resumes_then_converts_yahoo(acquisition_config, mock_
     assert panel["adjClose"].sel(symbol="BRK.B").values.tolist() == [101.0, 102.0, 103.0]
 
 
+def test_yahoo_defaults_end_date_to_exchange_today(acquisition_config):
+    config = acquisition_config(vendor="yahoo", symbols=("AAPL",), end_date=None)
+
+    acq = yahoo.YahooAcquisition(config)
+
+    assert acq.config.end_date == datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+
+
 def test_refresh_retries_yahoo_429_and_5xx(tmp_path, mock_yahoo_http, monkeypatch):
     calls, statuses, _ = mock_yahoo_http
     statuses.extend([429, 503])
@@ -119,6 +128,17 @@ def test_refresh_retries_yahoo_429_and_5xx(tmp_path, mock_yahoo_http, monkeypatc
     assert not refresh_raw_tier(source, tmp_path, end=date(2024, 1, 4), **options).failed
     assert calls[-1][1]["period1"] == _epoch(3)
     assert (tmp_path / "_watermarks" / "yahoo" / "AAPL.json").exists()
+
+
+def test_refresh_without_end_date_does_not_write_open_ended_watermark(
+    tmp_path, mock_yahoo_http,
+):
+    assert not refresh_raw_tier(
+        DataSourceRegistry.get("yahoo"), tmp_path, symbols=["AAPL"], start="2024-01-01",
+    ).failed
+
+    watermark = json.loads((tmp_path / "_watermarks" / "yahoo" / "AAPL.json").read_text())
+    assert watermark["last_date"] != "2100-01-01"
 
 
 def test_empty_yahoo_window_has_no_shards_and_failed_symbol_has_no_watermark(
