@@ -6,6 +6,15 @@ compatibility shims or config migrations.
 
 ## Unreleased
 
+### Added
+
+- Key-free sources in `DataSourceRegistry`: `yahoo` and `stooq` (US equity daily bars), `binance`
+  (spot daily and minute klines from Binance Public Data monthly archives, read by
+  `BinanceSpotDataset`), `ken_french` (Kenneth French daily factor returns, read by
+  `KenFrenchFactorDataset`) and SEC EDGAR XBRL Company Facts (`sec_edgar`, `data_type="xbrl_facts"`,
+  raw only, with each fact's period `start`). A refresh without an end date stops at today, and the
+  Binance and Kenneth French watermarks stop at the latest published bar.
+
 ### Fixed
 
 - TICKERS and INDICATORS read the same whether a pull labels a table by its legacy code (`SEP`,
