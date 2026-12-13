@@ -82,12 +82,19 @@ def _raise_for_error(result, symbol: str, operation: str) -> None:
     raise error_type(code, f"{operation} for {symbol!r}: {message}")
 
 
-def _result_rows(result, symbol: str, operation: str) -> list[list[str]]:
+def _result_rows(
+    result, symbol: str, operation: str, page_count: int,
+) -> list[list[str]]:
     """Read every row from a BaoStock result and check its final status."""
     rows = []
     while result.error_code == "0" and result.next():
         rows.append(result.get_row_data())
     _raise_for_error(result, symbol, operation)
+    if result.error_code == "0" and len(result.data) == page_count:
+        raise BaostockConnectionError(
+            "10002007",
+            f"next page not received for {operation} for {symbol!r}",
+        )
     return rows
 
 
@@ -181,7 +188,12 @@ class BaostockAcquisition(SymbolBatchAcquisition):
                         frequency="d",
                         adjustflag="3",
                     )
-                    primary_rows = _result_rows(primary_result, symbol, "raw query")
+                    primary_rows = _result_rows(
+                        primary_result,
+                        symbol,
+                        "raw query",
+                        bs_contants.BAOSTOCK_PER_PAGE_COUNT,
+                    )
                     adjusted_result = bs.query_history_k_data_plus(
                         symbol,
                         ADJUSTED_FIELDS,
@@ -190,7 +202,12 @@ class BaostockAcquisition(SymbolBatchAcquisition):
                         frequency="d",
                         adjustflag="1",
                     )
-                    adjusted_rows = _result_rows(adjusted_result, symbol, "adjusted-close query")
+                    adjusted_rows = _result_rows(
+                        adjusted_result,
+                        symbol,
+                        "adjusted-close query",
+                        bs_contants.BAOSTOCK_PER_PAGE_COUNT,
+                    )
                 finally:
                     bs.logout()
             frames.append(parse_rows(primary_rows, adjusted_rows, symbol))

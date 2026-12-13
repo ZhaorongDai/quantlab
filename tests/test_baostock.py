@@ -318,6 +318,31 @@ def test_network_error_codes_are_transient(acquisition_config, fake_baostock):
     assert calls["queries"][0]["adjustflag"] == "3"
 
 
+def test_full_result_page_with_unreceived_next_page_raises_transient_error():
+    result = _PagedResult([["row"]] * PAGE_COUNT)
+
+    with pytest.raises(baostock.BaostockConnectionError) as excinfo:
+        baostock._result_rows(result, "sh.600000", "raw query", PAGE_COUNT)
+
+    assert excinfo.value.code == "10002007"
+
+
+def test_full_result_page_followed_by_empty_page_returns_all_rows():
+    first_page = [["row"]] * PAGE_COUNT
+    result = _PagedResult(first_page, next_pages=[[]])
+
+    rows = baostock._result_rows(result, "sh.600000", "raw query", PAGE_COUNT)
+
+    assert rows == first_page
+
+
+def test_short_result_page_returns_normally():
+    page = [["row"], ["another row"]]
+    result = _PagedResult(page)
+
+    assert baostock._result_rows(result, "sh.600000", "raw query", PAGE_COUNT) == page
+
+
 def test_source_aware_symbol_validation_in_acquisition_and_inspector(acquisition_config):
     from quantlab.acquisition._support.inspector import SourceInspector
 
