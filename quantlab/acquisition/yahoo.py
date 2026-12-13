@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta
+from math import prod
 from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -37,11 +38,11 @@ def _session_date(epoch: int) -> date:
 def parse_chart(payload: dict, symbol: str) -> pl.DataFrame:
     """Read Yahoo's chart JSON into daily rows with naive midnight timestamps.
 
-    Yahoo's OHLC is already split-adjusted. The separately reported adjusted
-    close and corporate actions are preserved, not applied a second time.
-    Bars missing any OHLC value are omitted. Volume and adjusted close can
-    be null; dates without an event have zero dividends and a split factor
-    of one.
+    Yahoo retroactively split-adjusts OHLCV. Reverse every reported split
+    after each bar's session date to store unadjusted prices and volume.
+    Adjusted close and corporate actions are preserved unchanged. Bars
+    missing any OHLC value are omitted; volume and adjusted close can be
+    null.
     """
     chart = payload["chart"]
     if error := chart.get("error"):
@@ -73,8 +74,11 @@ def parse_chart(payload: dict, symbol: str) -> pl.DataFrame:
         if epoch is None or any(item is None for item in bar[:4]):
             continue
         day = _session_date(epoch)
+        factor = prod(ratio for split_day, ratio in splits.items() if split_day > day)
+        prices = [price * factor for price in bar[:4]]
+        volume = bar[4] / factor if bar[4] is not None else None
         rows.append((
-            datetime.combine(day, time.min), symbol, "yahoo", *bar,
+            datetime.combine(day, time.min), symbol, "yahoo", *prices, volume,
             value(adjusted, index), dividends.get(day, 0.0), splits.get(day, 1.0),
         ))
     return pl.DataFrame(rows, schema=RAW_SCHEMA, orient="row")
@@ -103,14 +107,18 @@ class YahooAcquisition(SymbolBatchAcquisition):
         super().__init__(config)
 
     def _fetch_page(self, symbols, start_date, end_date, page_token=None):
-        """Fetch an inclusive window; Yahoo's upper timestamp bound is exclusive."""
+        """Fetch through now for later splits, then keep the inclusive window."""
         start = date.fromisoformat(start_date)
-        stop = date.fromisoformat(end_date) + timedelta(days=1)
+        end = date.fromisoformat(end_date)
+        stop = end + timedelta(days=1)
         params = {
             "interval": "1d",
             "events": "div,splits",
             "period1": int(datetime.combine(start, time.min, EXCHANGE_TZ).timestamp()),
-            "period2": int(datetime.combine(stop, time.min, EXCHANGE_TZ).timestamp()),
+            "period2": max(
+                int(datetime.combine(stop, time.min, EXCHANGE_TZ).timestamp()),
+                int(datetime.now(EXCHANGE_TZ).timestamp()),
+            ),
         }
         frames = []
         for symbol in symbols:
@@ -119,7 +127,10 @@ class YahooAcquisition(SymbolBatchAcquisition):
                 f"{CHART_URL}/{ticker}", params=params, headers={"User-Agent": USER_AGENT}, timeout=60,
             )
             response.raise_for_status()
-            frames.append(parse_chart(response.json(), symbol))
+            frame = parse_chart(response.json(), symbol)
+            frames.append(frame.filter(
+                pl.col("timestamp").dt.date().is_between(start, end, closed="both")
+            ))
         return pl.concat(frames), None
 
 

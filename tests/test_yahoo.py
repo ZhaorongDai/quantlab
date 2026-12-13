@@ -23,12 +23,23 @@ def _epoch(day, hour=0):
 
 def _chart(days):
     prices = [100.0 + day for day in days]
+    factors = [4 if day < 4 else 1 for day in days]
     return {"chart": {"error": None, "result": [{
         "timestamp": [_epoch(day, 9) for day in days],
         "indicators": {
-            "quote": [{key: prices.copy() for key in yahoo.QUOTE_COLUMNS}],
+            "quote": [{
+                **{key: [price / factor for price, factor in zip(prices, factors, strict=True)]
+                   for key in yahoo.QUOTE_COLUMNS[:-1]},
+                "volume": [
+                    (1000.0 + day) * factor
+                    for day, factor in zip(days, factors, strict=True)
+                ],
+            }],
             "adjclose": [{"adjclose": [price - 1 for price in prices]}],
         },
+        "events": {"splits": {
+            "split": {"date": _epoch(4, 12), "numerator": 4, "denominator": 1},
+        }},
     }]}}
 
 
@@ -48,7 +59,10 @@ def mock_yahoo_http(monkeypatch):
         response.status_code = statuses.pop(0) if statuses else 200
         response.headers["Retry-After"] = "3"
         selected = [day for day in days if params["period1"] <= _epoch(day, 9) < params["period2"]]
-        response._content = json.dumps(_chart(selected)).encode()
+        payload = _chart(selected)
+        if params["period2"] <= _epoch(4, 12):
+            payload["chart"]["result"][0]["events"] = {}
+        response._content = json.dumps(payload).encode()
         return response
 
     monkeypatch.setattr(requests.Session, "request", fake_get)
@@ -70,10 +84,10 @@ def test_parse_chart_joins_actions_and_omits_a_missing_bar():
     assert frame.schema == yahoo.RAW_SCHEMA
     assert frame.to_dicts() == [
         {"timestamp": datetime(2024, 1, 2), "symbol": "AAPL", "vendor": "yahoo",
-         "open": 102.0, "high": 102.0, "low": 102.0, "close": 102.0, "volume": 102.0,
+         "open": 102.0, "high": 102.0, "low": 102.0, "close": 102.0, "volume": 1002.0,
          "adjClose": 101.0, "divCash": 0.25, "splitFactor": 1.0},
         {"timestamp": datetime(2024, 1, 4), "symbol": "AAPL", "vendor": "yahoo",
-         "open": 104.0, "high": 104.0, "low": 104.0, "close": 104.0, "volume": 104.0,
+         "open": 104.0, "high": 104.0, "low": 104.0, "close": 104.0, "volume": 1004.0,
          "adjClose": None, "divCash": 0.0, "splitFactor": 4.0},
     ]
     with pytest.raises(ValueError, match="chart error"):
@@ -86,16 +100,17 @@ def test_registry_download_resumes_then_converts_yahoo(acquisition_config, mock_
     config = acquisition_config(vendor="yahoo", symbols=("BRK.B",), end_date="2024-01-03")
     assert source.required_env == ()
     assert download_symbols(source, config).succeeded == ("BRK.B",)
-    assert calls == [(f"{yahoo.CHART_URL}/BRK-B", {
-        "interval": "1d", "events": "div,splits", "period1": _epoch(1), "period2": _epoch(4),
-    })]
+    assert calls[0][0] == f"{yahoo.CHART_URL}/BRK-B"
+    assert calls[0][1]["interval"] == "1d" and calls[0][1]["events"] == "div,splits"
+    assert calls[0][1]["period1"] == _epoch(1)
+    assert calls[0][1]["period2"] >= int(datetime.now(yahoo.EXCHANGE_TZ).timestamp()) - 2
     assert not download_symbols(source, config).failures
     assert len(calls) == 1
 
     config = acquisition_config(vendor="yahoo", symbols=("BRK.B",), end_date="2024-01-04")
     assert download_symbols(source, config, refresh=True).succeeded == ("BRK.B",)
     assert calls[-1][1]["period1"] == _epoch(3)
-    assert calls[-1][1]["period2"] == _epoch(5)
+    assert calls[-1][1]["period2"] >= int(datetime.now(yahoo.EXCHANGE_TZ).timestamp()) - 2
     shards = list(Path(config.raw_data_dir_path).rglob("*.pqt"))
     assert shards and all(pl.read_parquet(shard).schema == yahoo.RAW_SCHEMA for shard in shards)
 
@@ -106,6 +121,40 @@ def test_registry_download_resumes_then_converts_yahoo(acquisition_config, mock_
     convert(source, dataset_config)
     panel = StockDataset(dataset_config).panel("2024-01-01", "2024-01-04")
     assert panel["adjClose"].sel(symbol="BRK.B").values.tolist() == [101.0, 102.0, 103.0]
+
+
+def test_download_before_split_uses_future_event_to_store_unadjusted_bars(
+    acquisition_config, mock_yahoo_http,
+):
+    calls, _, _ = mock_yahoo_http
+    config = acquisition_config(vendor="yahoo", symbols=("AAPL",), end_date="2024-01-03")
+
+    result = download_symbols(DataSourceRegistry.get("yahoo"), config)
+
+    assert result.succeeded == ("AAPL",)
+    assert calls[0][1]["period2"] > _epoch(4, 12)
+    frame = pl.concat([pl.read_parquet(path) for path in Path(config.raw_data_dir_path).rglob("*.pqt")])
+    assert frame["timestamp"].to_list() == [datetime(2024, 1, 2), datetime(2024, 1, 3)]
+    assert frame["close"].to_list() == [102.0, 103.0]
+    assert frame["volume"].to_list() == [1002.0, 1003.0]
+
+
+def test_refresh_across_split_keeps_one_raw_close_scale(
+    acquisition_config, mock_yahoo_http,
+):
+    config = acquisition_config(
+        vendor="yahoo", symbols=("AAPL",), end_date="2024-01-03",
+    )
+    source = DataSourceRegistry.get("yahoo")
+    assert download_symbols(source, config).succeeded == ("AAPL",)
+
+    config.end_date = "2024-01-04"
+    assert download_symbols(source, config, refresh=True).succeeded == ("AAPL",)
+
+    frame = pl.concat([pl.read_parquet(path) for path in Path(config.raw_data_dir_path).rglob("*.pqt")])
+    for day, close in ((2, 102.0), (3, 103.0), (4, 104.0)):
+        values = frame.filter(pl.col("timestamp") == datetime(2024, 1, day))["close"].to_list()
+        assert values and set(values) == {close}
 
 
 def test_yahoo_defaults_end_date_to_exchange_today(acquisition_config):

@@ -38,7 +38,7 @@ converts it to a panel.
 | `ken_french` | Daily academic factor returns from the Kenneth French Data Library (`factors`); published percent units | none |
 | `sec_edgar` | Quarterly filing indexes (see [StockFit](stockfit.md#sec-edgar-filing-indexes)) and XBRL Company Facts by ticker or CIK (`xbrl_facts`); both raw only | `SEC_EDGAR_USER_AGENT` (a name and contact address SEC asks for, not a key) |
 | `tiingo` | US equity daily bars | `TIINGO_API_KEY` |
-| `yahoo` | US equity daily bars as reported by Yahoo Finance, adjusted close, dividends and splits | none |
+| `yahoo` | US equity daily bars with unadjusted OHLCV, adjusted close, dividends and splits | none |
 | `stooq` | US equity daily OHLCV as reported by Stooq; no separate adjustment fields | no key sent by adapter |
 | `alpaca` | US equity daily and minute bars; tick quotes and trades | `APCA_API_KEY_ID`, `APCA_API_SECRET_KEY` |
 | `binance` | Crypto spot daily and minute klines from Binance Public Data monthly archives | none |
