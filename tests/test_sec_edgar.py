@@ -268,7 +268,8 @@ def mock_sec_xbrl_http(monkeypatch):
             "USD": [
                 {"end": "2023-12-31", "filed": "2024-01-15", "val": 7},
                 {"end": "2024-01-02", "filed": "2024-02-01", "val": 1234, "fy": 2024,
-                 "fp": "Q1", "form": "10-Q", "accn": "0000000123-24-000001"},
+                 "fp": "Q1", "form": "10-Q", "accn": "0000000123-24-000001",
+                 "start": "2023-10-01"},
             ],
             "EUR": [{"filed": "2024-01-03", "val": 12.5}],
         }}},
@@ -320,12 +321,13 @@ def test_xbrl_registry_resolves_ciks_and_caches_ticker_directory(tmp_path, mock_
     aapl = data.filter(pl.col("symbol") == "AAPL").sort("timestamp")
     assert aapl.row(0, named=True) == {
         "timestamp": datetime(2024, 1, 2), "symbol": "AAPL", "vendor": "sec_edgar", "cik": "0000000123",
-        "taxonomy": "us-gaap", "tag": "Assets", "unit": "USD", "value": 1234.0, "filed": "2024-02-01",
-        "form": "10-Q", "fy": 2024, "fp": "Q1", "accn": "0000000123-24-000001",
+        "taxonomy": "us-gaap", "tag": "Assets", "unit": "USD", "value": 1234.0, "start": "2023-10-01",
+        "filed": "2024-02-01", "form": "10-Q", "fy": 2024, "fp": "Q1", "accn": "0000000123-24-000001",
     }
     assert aapl["timestamp"].to_list() == [datetime(2024, 1, day) for day in (2, 3, 4)]
     assert aapl["unit"].to_list() == ["USD", "EUR", "USD"]
     assert aapl["taxonomy"].to_list() == ["us-gaap", "us-gaap", "dei"]
+    assert aapl["start"].to_list() == ["2023-10-01", None, None]
     assert aapl["fy"].to_list() == [2024, None, None]
 
 

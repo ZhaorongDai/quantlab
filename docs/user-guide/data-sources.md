@@ -213,7 +213,9 @@ standard three-factor archive takes precedence.
 
 For SEC Company Facts, use `data_type="xbrl_facts"` and ticker or CIK strings as
 symbols. These Parquet shards are raw only: `timestamp` is the period end (or
-filing date when there is no period end). Use `filed` for point-in-time filtering,
+filing date when there is no period end). `start` holds the period start of
+duration facts (null for instant facts), keeping quarterly and year-to-date
+values reported in one filing distinguishable. Use `filed` for point-in-time filtering,
 and include historical period ends in a backfill to pick up later restatements.
 The SEC raw-tier refresh still refreshes quarterly filing indexes only.
 

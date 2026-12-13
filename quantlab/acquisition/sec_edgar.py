@@ -100,6 +100,7 @@ RAW_SCHEMA = {
     "tag": pl.String,
     "unit": pl.String,
     "value": pl.Float64,
+    "start": pl.String,
     "filed": pl.String,
     "form": pl.String,
     "fy": pl.Int64,
@@ -319,8 +320,8 @@ def _flatten_facts(payload: dict, symbol: str, cik: str, start: date, end: date)
                     if start <= day <= end:
                         rows.append((
                             datetime.combine(day, datetime.min.time()), symbol, "sec_edgar", cik,
-                            taxonomy, tag, unit, fact.get("val"), fact.get("filed"), fact.get("form"),
-                            fact.get("fy"), fact.get("fp"), fact.get("accn"),
+                            taxonomy, tag, unit, fact.get("val"), fact.get("start"), fact.get("filed"),
+                            fact.get("form"), fact.get("fy"), fact.get("fp"), fact.get("accn"),
                         ))
     return pl.DataFrame(rows, schema=RAW_SCHEMA, orient="row")
 
