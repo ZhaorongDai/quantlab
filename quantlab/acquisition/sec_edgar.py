@@ -42,12 +42,18 @@ Needs ``SEC_EDGAR_USER_AGENT`` and the network::
 from __future__ import annotations
 
 import gzip
+import json
 import os
+import re
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from threading import Lock
+
+import polars as pl
 
 from quantlab.acquisition._support.http import HttpResponse, Transport, http_get
 from quantlab.acquisition._support.request_policy import (
@@ -58,8 +64,10 @@ from quantlab.acquisition._support.request_policy import (
     retry_after,
 )
 from quantlab.acquisition.base import Capability, SourceDescriptor, register_source
+from quantlab.acquisition.config import AcquisitionConfig, stock_acquisition_config
 from quantlab.acquisition.refresh import RawTierRefreshResult, RefreshedPart
 from quantlab.acquisition.stockfit.endpoints import FIRST_13F_QUARTER
+from quantlab.acquisition.symbol_batch import SymbolBatchAcquisition
 from quantlab.dataset.sec_edgar import (
     HEADER,
     INDEX_LAG_DAYS,
@@ -80,6 +88,24 @@ USER_AGENT_ENV = "SEC_EDGAR_USER_AGENT"
 
 #: The quarterly indexes' base URL.
 BASE_URL = "https://www.sec.gov/Archives/edgar/full-index"
+TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+COMPANY_FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts"
+XBRL_DATA_TYPE = "xbrl_facts"
+RAW_SCHEMA = {
+    "timestamp": pl.Datetime("us"),
+    "symbol": pl.String,
+    "vendor": pl.String,
+    "cik": pl.String,
+    "taxonomy": pl.String,
+    "tag": pl.String,
+    "unit": pl.String,
+    "value": pl.Float64,
+    "filed": pl.String,
+    "form": pl.String,
+    "fy": pl.Int64,
+    "fp": pl.String,
+    "accn": pl.String,
+}
 
 #: Seconds to connect, and to wait for each read.
 TIMEOUT = (30, 120)
@@ -104,7 +130,7 @@ class SecEdgarTransportError(TransientError):
 
 
 class SecEdgarResponseError(ValueError):
-    """SEC answered a status other than 200, 404 and the retried ones, or a body that is not a master index."""
+    """SEC answered an unexpected status or returned an invalid response body."""
 
 
 #: The errors that fail one quarter; the other quarters still run.
@@ -128,7 +154,7 @@ def http_transport(url: str, *, params: Mapping[str, str], headers: Mapping[str,
 
 
 class SecEdgarClient:
-    """Fetch EDGAR's quarterly master indexes within SEC's fair-access rules; see the module docstring.
+    """Fetch EDGAR's master indexes and JSON within SEC's fair-access rules.
 
     Parameters
     ----------
@@ -237,23 +263,40 @@ class SecEdgarClient:
         See the class docstring.
         """
         path = f"/{year:04d}/QTR{quarter}/master.idx"
+        body = self._get(BASE_URL + path)
+        if body is not None and HEADER.encode() not in body[:8192]:
+            raise SecEdgarResponseError(f"{path} answered 200 with a body that is not a master index.")
+        return body
+
+    def get_json(self, url: str) -> dict | None:
+        """Return an SEC JSON object, or None when the endpoint answers 404."""
+        body = self._get(url)
+        if body is None:
+            return None
+        try:
+            payload = json.loads(body)
+        except (UnicodeError, ValueError):
+            raise SecEdgarResponseError(f"{url} answered 200 with invalid JSON.") from None
+        if not isinstance(payload, dict):
+            raise SecEdgarResponseError(f"{url} answered 200 without a JSON object.")
+        return payload
+
+    def _get(self, url: str) -> bytes | None:
         headers = {"User-Agent": self._user_agent, "Accept-Encoding": "gzip, deflate"}
 
         def attempt() -> bytes | None:
             self._space()
             self.requests += 1
-            response = self.http_get(BASE_URL + path, params={}, headers=headers)
+            response = self.http_get(url, params={}, headers=headers)
             body = response.read()
             if response.status == 404:
                 return None
             if response.status in RETRIED_STATUSES:
                 raise SecEdgarTransportError(
-                    self._policy.scrub(f"HTTP {response.status} on {path}"), retry_after=retry_after(response.headers)
+                    self._policy.scrub(f"HTTP {response.status} on {url}"), retry_after=retry_after(response.headers)
                 )
             if response.status != 200:
-                raise SecEdgarResponseError(self._policy.scrub(f"HTTP {response.status} on {path}"))
-            if HEADER.encode() not in body[:8192]:
-                raise SecEdgarResponseError(f"{path} answered 200 with a body that is not a master index.")
+                raise SecEdgarResponseError(self._policy.scrub(f"HTTP {response.status} on {url}"))
             return body
 
         return self._policy.call(attempt, lambda tries, wait, error: f"SEC EDGAR: {error}; retry {tries + 1} in {wait:g}s.")
@@ -261,6 +304,100 @@ class SecEdgarClient:
     def __repr__(self) -> str:
         """Return a repr without the ``User-Agent``."""
         return f"SecEdgarClient(requests={self.requests})"
+
+
+def _flatten_facts(payload: dict, symbol: str, cik: str, start: date, end: date) -> pl.DataFrame:
+    rows = []
+    for taxonomy, concepts in payload["facts"].items():
+        for tag, concept in concepts.items():
+            for unit, observations in concept["units"].items():
+                for fact in observations:
+                    stamp = fact.get("end") or fact.get("filed")
+                    if not stamp:
+                        continue
+                    day = date.fromisoformat(stamp)
+                    if start <= day <= end:
+                        rows.append((
+                            datetime.combine(day, datetime.min.time()), symbol, "sec_edgar", cik,
+                            taxonomy, tag, unit, fact.get("val"), fact.get("filed"), fact.get("form"),
+                            fact.get("fy"), fact.get("fp"), fact.get("accn"),
+                        ))
+    return pl.DataFrame(rows, schema=RAW_SCHEMA, orient="row")
+
+
+class SecEdgarXbrlAcquisition(SymbolBatchAcquisition):
+    """Download raw Company Facts by CIK or ticker, using one SEC client per run."""
+
+    VENDOR = "sec_edgar"
+    DEFAULT_BATCH_SIZE = 1
+    CREDENTIAL_ENV_VARS = (USER_AGENT_ENV,)
+    RAW_SCHEMA = RAW_SCHEMA
+    RAW_COLUMNS = tuple(RAW_SCHEMA)
+
+    def __init__(self, config: AcquisitionConfig):
+        if (config.market, config.frequency) != ("us_equity", "1d"):
+            raise ValueError("SecEdgarXbrlAcquisition requires us_equity and 1d.")
+        if (config.kwargs or {}).get("data_type", XBRL_DATA_TYPE) != XBRL_DATA_TYPE:
+            raise ValueError("SecEdgarXbrlAcquisition requires data_type='xbrl_facts'.")
+        super().__init__(replace(
+            config, start_date=config.start_date or "1993-01-01",
+            end_date=config.end_date or datetime.now(UTC).date().isoformat(),
+        ))
+        self._client = SecEdgarClient(
+            retries=int(self._knob("request_retries", self.DEFAULT_REQUEST_RETRIES)),
+            backoff=float(self._knob("retry_backoff_seconds", self.DEFAULT_RETRY_BACKOFF_SECONDS)),
+        )
+        self._client_lock = Lock()
+        self._ticker_ciks: dict[str, int] | None = None
+
+    @property
+    def _data_type(self) -> str:
+        return XBRL_DATA_TYPE
+
+    def _validate_symbols(self, symbols: Sequence[str]) -> list[str]:
+        identifiers = list(map(str, symbols))
+        for symbol in identifiers:
+            if re.fullmatch(r"[0-9]+", symbol):
+                if len(symbol) > 10 or not int(symbol):
+                    raise ValueError(f"Invalid SEC CIK: {symbol!r}")
+            else:
+                super()._validate_symbols([symbol])
+        return identifiers
+
+    def _batches(self, symbols):
+        for symbol in symbols:
+            yield [symbol]
+
+    def _resolve_cik(self, symbol: str) -> str:
+        if symbol.isdecimal():
+            return f"{int(symbol):010d}"
+        if self._ticker_ciks is None:
+            payload = self._client.get_json(TICKERS_URL)
+            if payload is None:
+                raise SecEdgarResponseError("SEC EDGAR's company ticker directory was not found.")
+            self._ticker_ciks = {
+                item["ticker"].replace(".", "-"): int(item["cik_str"]) for item in payload.values()
+            }
+        cik = self._ticker_ciks.get(symbol.replace(".", "-"))
+        if cik is None:
+            raise ValueError(f"Unknown SEC ticker: {symbol!r}")
+        return f"{cik:010d}"
+
+    def _fetch_page(self, symbols, start_date, end_date, page_token=None):
+        (symbol,) = symbols
+        with self._client_lock:
+            cik = self._resolve_cik(symbol)
+            payload = self._client.get_json(f"{COMPANY_FACTS_URL}/CIK{cik}.json")
+        if payload is None:
+            return pl.DataFrame(schema=RAW_SCHEMA), None
+        return _flatten_facts(payload, symbol, cik, date.fromisoformat(start_date), date.fromisoformat(end_date)), None
+
+
+def _xbrl_config(symbols, start_date=None, end_date=None, kwargs=None):
+    return stock_acquisition_config(
+        tuple(symbols), start_date, end_date, {**(kwargs or {}), "data_type": XBRL_DATA_TYPE},
+        vendor="sec_edgar", subdir="fundamentals",
+    )
 
 
 def due_quarters(vendor_root: str | Path, today: date, start: date = FIRST_13F_QUARTER) -> list[tuple[int, int]]:
@@ -372,16 +509,20 @@ def refresh_raw_tier(
     return RawTierRefreshResult(VENDOR_DIR, tuple(parts))
 
 
-#: The registered descriptor of SEC EDGAR's filing indexes.
+#: The registered descriptor of SEC EDGAR's filing indexes and Company Facts.
 SEC_EDGAR_SOURCE = register_source(
     SourceDescriptor(
         vendor="sec_edgar",
-        display_name="SEC EDGAR (quarterly filing indexes; free)",
+        display_name="SEC EDGAR (quarterly filing indexes and Company Facts; free)",
         symbol_batch_cls=None,
         config_factory=None,
         capabilities=(
             # Every quarter's master index of filings: raw only, read by the StockFit 13F panel.
             Capability(market="us_equity", frequency="1d", data_type="filing_index", earliest_available="1993-01-01"),
+            Capability(
+                market="us_equity", frequency="1d", data_type=XBRL_DATA_TYPE,
+                symbol_batch_cls=SecEdgarXbrlAcquisition, dataset_cls=None, config_factory=_xbrl_config,
+            ),
         ),
         required_env=(USER_AGENT_ENV,),
         raw_tier_refresh=refresh_raw_tier,

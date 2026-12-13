@@ -142,7 +142,7 @@ class TiingoColumns:
 #: FRED (``fred``) serves macroeconomic series, such as the Treasury bill rate;
 #: StockFit's pulls live under ``<download-dir>/stockfit/`` (``quantlab.dataset.stockfit.raw``).
 #: SEC EDGAR's quarterly filing indexes live under ``<download-dir>/sec_edgar/`` (``quantlab.dataset.sec_edgar``).
-Vendor = Literal["tiingo", "alpaca", "wrds", "sharadar", "fred", "massive", "stockfit", "sec_edgar"]
+Vendor = Literal["tiingo", "alpaca", "wrds", "sharadar", "fred", "massive", "stockfit", "sec_edgar", "yahoo", "stooq", "binance", "ken_french"]
 
 #: Hive partition keys of the raw tier, per frequency. One definition, imported
 #: by both the writer (the acquisition base class) and the reader (the stock
@@ -154,8 +154,8 @@ Vendor = Literal["tiingo", "alpaca", "wrds", "sharadar", "fred", "massive", "sto
 #: full-market roster over a decade would otherwise produce tens of millions
 #: of one-row files. For tick data one symbol-day is large enough to justify
 #: its own directory. For the intraday keys the ``date`` value is the
-#: US/Eastern session date, not the naive-UTC date, so a one-trading-day
-#: query does not lose the last hours of the session to the following day;
+#: vendor's session date (US/Eastern for US equity, UTC for Binance),
+#: so a one-trading-day query does not lose the last hours of the session;
 #: timestamp values themselves stay naive UTC.
 #:
 #: The data type (``crsp_daily``, ``nbbo``, ``bars``, ``quotes``, ``trades``)
@@ -186,3 +186,5 @@ RAW_HIVE_KEYS: dict[str, tuple[str, ...]] = {
 TRADEABLE_TICKER_PATTERN = re.compile(
     r"^[A-Z0-9]{1,7}(?:[.-][A-Z0-9]{1,2}){0,2}$"
 )
+
+CRYPTO_SPOT_SYMBOL_PATTERN = re.compile(r"[A-Z0-9]+")

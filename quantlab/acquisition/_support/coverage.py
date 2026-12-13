@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Iterator, Sequence
 
 from quantlab.acquisition.config import AcquisitionConfig
-from quantlab.enums.data import TRADEABLE_TICKER_PATTERN
+from quantlab.enums.data import CRYPTO_SPOT_SYMBOL_PATTERN, Market, TRADEABLE_TICKER_PATTERN
 from quantlab.utils.atomic import write_json_atomically
 
 #: Filename of the failure manifest, written under ``watermark_root`` next to
@@ -712,11 +712,12 @@ class CoverageLedger:
             symbols,
             owner_label=self.owner_label,
             raw_root=self.config.raw_data_dir_path,
+            market=self.config.market,
         )
 
 
 def validate_symbols(
-    symbols: Sequence[str], *, owner_label: str, raw_root: str
+    symbols: Sequence[str], *, owner_label: str, raw_root: str, market: Market = "us_equity",
 ) -> list[str]:
     """Reject any symbol that is not a well-formed ticker.
 
@@ -738,6 +739,9 @@ def validate_symbols(
         Name reported at the front of the error message.
     raw_root : str
         The raw data directory named in the error message.
+    market : Market, default "us_equity"
+        Crypto spot uses concatenated asset pairs such as BTCUSDT and
+        1000SATSUSDT rather than the equity roster's ticker grammar.
 
     Returns
     -------
@@ -762,6 +766,11 @@ def validate_symbols(
     validated = []
     for symbol in symbols:
         text = str(symbol)
+        if market == "crypto_spot":
+            if not CRYPTO_SPOT_SYMBOL_PATTERN.fullmatch(text):
+                raise ValueError(f"{owner_label}: refusing to fetch {text!r} -- expected an uppercase alphanumeric spot pair.")
+            validated.append(text)
+            continue
         if not _TICKER_PATTERN.match(text):
             raise ValueError(
                 f"{owner_label}: refusing to fetch {text!r} -- it does "

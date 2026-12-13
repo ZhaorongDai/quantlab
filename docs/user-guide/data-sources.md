@@ -35,9 +35,13 @@ converts it to a panel.
 | `massive` | Every US-equity SIP trade, minute and day aggregates, dividends, short interest and volume, news, 8-K disclosures, IPOs | `MASSIVE_API_KEY`, `MASSIVE_S3_ACCESS_KEY_ID` (`MASSIVE_S3_SECRET_ACCESS_KEY` optional) |
 | `stockfit` | SEC-filing data parsed from EDGAR, on its own identifiers (CIK, CUSIP, fund series): company lists and data dictionaries; quarterly and TTM statement panels as known on each day; as-reported facts, derived metrics, share classes, scores and trends; 17 footnote tables; fund profiles, flows, fees and N-CEN fields; XBRL splits, successions and declared splits and dividends; Congress trades; SEC filing counts and 8-K events; insider transactions; 13D/13G stakes; executive pay and governance; listing, earnings-consensus, IPO, offering, filing-calendar and news-count snapshots; 13F holdings per CUSIP | `STOCKFIT_API_KEY` |
 | `fred` | Interest-rate series such as DTB3, the 3-month Treasury bill rate | none |
-| `sec_edgar` | SEC EDGAR's quarterly filing indexes (every filing's form, filing date and accession), which date the StockFit 13F filings StockFit gives no date for; raw only, see [StockFit](stockfit.md#sec-edgar-filing-indexes) | `SEC_EDGAR_USER_AGENT` (a name and contact address SEC asks for, not a key) |
+| `ken_french` | Daily academic factor returns from the Kenneth French Data Library (`factors`); published percent units | none |
+| `sec_edgar` | Quarterly filing indexes (see [StockFit](stockfit.md#sec-edgar-filing-indexes)) and XBRL Company Facts by ticker or CIK (`xbrl_facts`); both raw only | `SEC_EDGAR_USER_AGENT` (a name and contact address SEC asks for, not a key) |
 | `tiingo` | US equity daily bars | `TIINGO_API_KEY` |
+| `yahoo` | US equity daily bars as reported by Yahoo Finance, adjusted close, dividends and splits | none |
+| `stooq` | US equity daily OHLCV as reported by Stooq; no separate adjustment fields | no key sent by adapter |
 | `alpaca` | US equity daily and minute bars; tick quotes and trades | `APCA_API_KEY_ID`, `APCA_API_SECRET_KEY` |
+| `binance` | Crypto spot daily and minute klines from Binance Public Data monthly archives | none |
 | `wrds` | CRSP daily stock file; TAQ NBBO quotes (retired) | `WRDS_USERNAME`, password in `~/.pgpass` |
 
 Sharadar, Massive and FRED are the sources the [daily data update](data-update.md) keeps
@@ -47,16 +51,21 @@ existing raw files, see [WRDS](wrds.md).
 
 Alpaca's quotes and trades are individually timestamped events on an irregular time axis.
 No dense panel can hold them without inventing data, so they stay in the raw tier, where
-you read them with polars. Binance crypto klines are not a registry source:
-{py:class}`~quantlab.dataset.spot.SpotKlineDataset` converts monthly CSV files you have
-downloaded yourself from Binance's bulk-download site.
+you read them with polars. The `binance` source downloads published monthly archives
+as Parquet for `BinanceSpotDataset`; the current month may not be available yet.
+{py:class}`~quantlab.dataset.spot.SpotKlineDataset` still supports manually downloaded
+monthly CSV files.
+
+Yahoo and Stooq use public endpoints, not authenticated APIs. Yahoo can rate-limit
+requests, and Stooq can return a browser verification page instead of CSV; the adapter
+reports that as a failed download, not as a missing price history.
 
 ### Asking the registry
 
 ```python
 >>> from quantlab.acquisition.base import DataSourceRegistry
 >>> [d.vendor for d in DataSourceRegistry.all()]
-['alpaca', 'fred', 'massive', 'sec_edgar', 'sharadar', 'stockfit', 'tiingo', 'wrds']
+['alpaca', 'binance', 'fred', 'ken_french', 'massive', 'sec_edgar', 'sharadar', 'stockfit', 'stooq', 'tiingo', 'wrds', 'yahoo']
 >>> wrds = DataSourceRegistry.get("wrds")
 >>> wrds.supports("us_equity", "tick", "nbbo")
 True
@@ -195,6 +204,18 @@ timestamp
 2024-12-30    4.23
 2024-12-31    4.23
 ```
+
+For Kenneth French, use archive names such as `F-F_Research_Data_Factors_daily` as
+download symbols. Use `data_type="factors"` for the config factory and conversion.
+The resulting panel has one `value` variable in published percent units, with
+factor names such as `Mkt-RF` on the `symbol` axis. Where archives overlap, the
+standard three-factor archive takes precedence.
+
+For SEC Company Facts, use `data_type="xbrl_facts"` and ticker or CIK strings as
+symbols. These Parquet shards are raw only: `timestamp` is the period end (or
+filing date when there is no period end). Use `filed` for point-in-time filtering,
+and include historical period ends in a backfill to pick up later restatements.
+The SEC raw-tier refresh still refreshes quarterly filing indexes only.
 
 ### Progress and cancelling
 

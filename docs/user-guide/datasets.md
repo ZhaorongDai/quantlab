@@ -120,7 +120,9 @@ date comparison in the pipeline is a string comparison; `"2024-2-29"` is refused
 | {py:class}`~quantlab.dataset.massive.trade_bars.MassiveTradeBarDataset` and the Massive panels | Bars from every SIP trade, day aggregates, dividends, short interest, news (see [Massive](massive.md)) | ticker or permaticker |
 | {py:class}`~quantlab.dataset.stock.StockDataset` | Tiingo or Alpaca daily or minute bars | ticker |
 | {py:class}`~quantlab.dataset.fred.FredRateDataset` | A FRED rate series | series id |
+| {py:class}`~quantlab.dataset.ken_french.KenFrenchFactorDataset` | Kenneth French daily factor returns | factor name |
 | {py:class}`~quantlab.dataset.spot.SpotKlineDataset` | Binance monthly kline CSVs | trading pair |
+| {py:class}`~quantlab.dataset.binance.BinanceSpotDataset` | Binance Public Data daily or minute klines converted from downloaded Parquet | trading pair |
 | {py:class}`~quantlab.dataset.crsp.CrspStockDataset`, {py:class}`~quantlab.dataset.nbbo.NbboPanelDataset` | CRSP daily stocks and TAQ NBBO bars (see [WRDS](wrds.md)) | PERMNO |
 
 Index-membership panels are datasets too; see [Universes](universes.md).

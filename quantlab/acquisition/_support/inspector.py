@@ -29,6 +29,7 @@ import polars as pl
 import xarray as xr
 
 from quantlab.acquisition.config import AcquisitionConfig
+from quantlab.dataset.binance import BinanceSpotDataset
 from quantlab.dataset.config import DatasetConfig
 from quantlab.acquisition._support.coverage import CoverageLedger, validate_symbols
 from quantlab.dataset.stock import StockDataset
@@ -48,6 +49,10 @@ class _RawTierReader(StockDataset):
     def _reset_symbols(self) -> None:
         """Do nothing: the inspector never needs a resolved symbol axis."""
         return None
+
+
+class _BinanceRawTierReader(_RawTierReader, BinanceSpotDataset):
+    """Browse the Binance parquet tier with UTC date windows and no store access."""
 
 
 class SourceInspector:
@@ -366,8 +371,8 @@ class SourceInspector:
         The scan itself is ``StockDataset._scan_raw``, which checks that the
         root is a vendor directory, enters the tick data-type subdirectory,
         fixes the partition column types and raises on unexpected or missing
-        columns. This method only adds the symbol filter and a sort. Symbols
-        are checked against the shared ticker pattern first. For daily and
+        columns. Binance uses the same scan with UTC date windows. This method
+        adds the symbol filter and a sort, after validating the market's symbols. For daily and
         minute data ``symbol`` is a column, so the symbol filter skips parts
         of files while the date window skips whole directories; for tick data
         ``symbol`` is a directory level, so the filter skips directories.
@@ -408,10 +413,12 @@ class SourceInspector:
             listed,
             owner_label=f"{self.__class__.__name__}.browse_raw",
             raw_root=dataset_config.raw_data_dir_path,
+            market=dataset_config.market,
         )
         # A fresh reader per query, so this query's filter cannot affect a
         # later one.
-        reader = _RawTierReader(dataset_config)
+        reader_cls = _BinanceRawTierReader if dataset_config.vendor == "binance" else _RawTierReader
+        reader = reader_cls(dataset_config)
         return (
             reader._scan_raw(start_date, end_date)
             .filter(pl.col("symbol").is_in(listed))
