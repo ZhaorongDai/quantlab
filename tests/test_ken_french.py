@@ -1,6 +1,7 @@
 """Offline daily archive parsing and factor panel round trips."""
 
 import io
+import json
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
@@ -46,7 +47,7 @@ def mock_ken_french_http(monkeypatch):
         return response
 
     monkeypatch.setattr(requests.Session, "request", fake_get)
-    return calls
+    return calls, factors
 
 
 @pytest.mark.parametrize("footer", [
@@ -77,6 +78,7 @@ def test_empty_table_and_malformed_archive():
 
 
 def test_refresh_defaults_and_registry_conversion(tmp_path, mock_ken_french_http):
+    calls, _ = mock_ken_french_http
     set_data_root(tmp_path)
     source = DataSourceRegistry.get("ken_french")
     assert source.required_env == ()
@@ -85,7 +87,7 @@ def test_refresh_defaults_and_registry_conversion(tmp_path, mock_ken_french_http
     )
     result = refresh_raw_tier(source, tmp_path / "downloads", start=cfg.start_date, end=date(2024, 1, 2))
     assert not result.failed
-    assert sorted(mock_ken_french_http) == sorted(ken_french.DEFAULT_DATASETS)
+    assert sorted(calls) == sorted(ken_french.DEFAULT_DATASETS)
     assert download_symbols(source, cfg).coverage["skipped"] == 3
     shards = sorted((Path(cfg.raw_data_dir_path) / "factors").glob("month=*/*.pqt"))
     assert len(shards) == 4 and all(pl.read_parquet(shard).schema == ken_french.RAW_SCHEMA for shard in shards)
@@ -103,6 +105,37 @@ def test_refresh_defaults_and_registry_conversion(tmp_path, mock_ken_french_http
     assert panel["value"].sel(symbol="Mkt-RF").values.tolist() == [1.0, 4.0]
     assert panel["value"].sel(symbol="HML").isnull().values.tolist() == [False, True]
     assert panel["value"].sel(symbol="Mom", timestamp="2024-01-02").values.item() == 8.0
+
+
+def test_refresh_watermark_tracks_archive_and_fetches_later_rows(
+    tmp_path, mock_ken_french_http,
+):
+    _, factors = mock_ken_french_http
+    dataset = ken_french.DEFAULT_DATASETS[0]
+    factors[dataset] = ",Mkt-RF,SMB,HML,RF\n20231229,1,2,3,0.1\n20240102,4,5,6,0.1"
+    download_dir = tmp_path / "downloads"
+    watermark = (
+        download_dir / "us_equity" / "1d" / "factors" / "_watermarks"
+        / "ken_french" / "factors" / f"{dataset}.json"
+    )
+
+    result = ken_french.refresh_raw_tier(
+        download_dir, symbols=[dataset], start="2023-12-29", end=date(2024, 1, 4),
+    )
+
+    assert not result.failed
+    assert json.loads(watermark.read_text())["last_date"] == "2024-01-02"
+
+    factors[dataset] += "\n20240104,7,8,9,0.1"
+    result = ken_french.refresh_raw_tier(
+        download_dir, symbols=[dataset], start="2023-12-29", end=date(2024, 1, 4),
+    )
+
+    assert not result.failed
+    assert json.loads(watermark.read_text())["last_date"] == "2024-01-04"
+    raw_dir = download_dir / "us_equity" / "1d" / "factors" / "ken_french" / "factors"
+    frames = [pl.read_parquet(path) for path in raw_dir.glob("month=*/*.pqt")]
+    assert sum(frame.filter(pl.col("timestamp") == datetime(2024, 1, 4)).height for frame in frames) > 0
 
 
 def test_download_reports_http_error_and_rejects_unsafe_archive_names(tmp_path, mock_ken_french_http):

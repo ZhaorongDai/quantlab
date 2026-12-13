@@ -81,6 +81,17 @@ class KenFrenchAcquisition(SymbolBatchAcquisition):
             config, start_date=config.start_date or FIRST_DATE,
             end_date=config.end_date or datetime.now(UTC).date().isoformat(),
         ))
+        self._covered: dict[str, str] = {}
+
+    def _write_watermark(
+        self,
+        symbol: str,
+        last_date: str,
+        start_date: str | None = None,
+        no_data: bool = False,
+    ) -> None:
+        covered = min(last_date, self._covered.get(symbol, last_date))
+        super()._write_watermark(symbol, covered, start_date=start_date, no_data=no_data)
 
     @property
     def _data_type(self) -> str:
@@ -102,9 +113,12 @@ class KenFrenchAcquisition(SymbolBatchAcquisition):
         response = requests.get(f"{BASE_URL}/{dataset}_CSV.zip", timeout=60)
         response.raise_for_status()
         frame = parse_zip(response.content, dataset)
-        return frame.filter(pl.col("timestamp").is_between(
+        frame = frame.filter(pl.col("timestamp").is_between(
             datetime.fromisoformat(start_date), datetime.fromisoformat(end_date),
-        )), None
+        ))
+        latest = frame.get_column("timestamp").max()
+        self._covered[dataset] = latest.date().isoformat() if latest is not None else start_date
+        return frame, None
 
 
 def _config(symbols=DEFAULT_DATASETS, start_date=None, end_date=None, kwargs=None):
