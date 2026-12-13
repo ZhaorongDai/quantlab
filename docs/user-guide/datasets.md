@@ -118,7 +118,7 @@ date comparison in the pipeline is a string comparison; `"2024-2-29"` is refused
 |---|---|---|
 | {py:class}`~quantlab.dataset.sharadar.stock.SharadarStockDataset` | Sharadar daily stock and fund prices, and the other Sharadar tables (see [Sharadar](sharadar.md)) | permaticker |
 | {py:class}`~quantlab.dataset.massive.trade_bars.MassiveTradeBarDataset` and the Massive panels | Bars from every SIP trade, day aggregates, dividends, short interest, news (see [Massive](massive.md)) | ticker or permaticker |
-| {py:class}`~quantlab.dataset.stock.StockDataset` | Tiingo or Alpaca daily or minute bars | ticker |
+| {py:class}`~quantlab.dataset.stock.StockDataset` | Tiingo or Alpaca daily or minute bars, or BaoStock China A-share daily bars | ticker |
 | {py:class}`~quantlab.dataset.fred.FredRateDataset` | A FRED rate series | series id |
 | {py:class}`~quantlab.dataset.ken_french.KenFrenchFactorDataset` | Kenneth French daily factor returns | factor name |
 | {py:class}`~quantlab.dataset.spot.SpotKlineDataset` | Binance monthly kline CSVs | trading pair |

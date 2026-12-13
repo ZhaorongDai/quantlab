@@ -1,4 +1,4 @@
-"""US-equity bars read from one vendor's hive-partitioned parquet tree.
+"""Equity bars read from one vendor's hive-partitioned parquet tree.
 
 A *hive-partitioned* tree stores data in directories named
 ``<key>=<value>`` (for example ``month=2024-01/part.pqt``), so a reader can
@@ -9,9 +9,10 @@ quantlab layer exchanges.
 ``StockDataset`` reads the raw files written by the acquisition layer under
 ``downloads/{market}/{frequency}/{subdir}/{vendor}/<key>=<value>/*.pqt``. It
 filters on the date window inside the parquet scan, so only the partitions it
-needs are opened, and returns the panel. It is the US-equity counterpart of
-``quantlab.dataset.spot``, and its window-by-window conversion keeps memory
-bounded by the size of one window.
+needs are opened, and returns the panel. It handles equity data such as US
+prices and BaoStock's China A-shares; ``quantlab.dataset.spot`` handles crypto.
+Its window-by-window conversion keeps memory bounded by the size of one
+window.
 """
 
 from datetime import datetime, timedelta
@@ -31,7 +32,7 @@ from quantlab.utils.timer import Timer
 
 
 class StockDataset(RawMarketDataset):
-    """Read US-equity prices or convert a vendor's downloaded files to a panel.
+    """Read equity prices or convert a vendor's downloaded files to a panel.
 
     Use ``panel`` to read an existing Zarr store. To build one from raw files,
     set ``raw_data_dir_path`` to a single vendor's download directory, then

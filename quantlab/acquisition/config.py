@@ -2,8 +2,8 @@
 
 An acquisition (a vendor download) is constructed from an ``AcquisitionConfig`` and
 exposes it as ``self.config``. Unlike the dataset, factor and model configs it is
-not frozen. ``stock_acquisition_config`` builds the one a daily US-equity download
-uses, rooted in the data root of ``quantlab.config``.
+not frozen. ``stock_acquisition_config`` builds the config a symbol-batched
+market-data download uses, rooted in the data root of ``quantlab.config``.
 """
 
 from dataclasses import asdict, dataclass
@@ -79,9 +79,10 @@ def stock_acquisition_config(
 ):
     """Build the ``AcquisitionConfig`` for a symbol-batched download.
 
-    Tiingo and Alpaca use it for their US-equity bars, and FRED for its
-    rate series (``vendor="fred"``, ``subdir="macro"``), which file under
-    the same ``downloads/us_equity/1d/`` tree. Raw shards are written beneath ``{subdir}/{vendor}`` and watermarks
+    Tiingo and Alpaca use it for US-equity bars, BaoStock for China A-share
+    bars (``market="cn_equity"``), and FRED for its rate series
+    (``vendor="fred"``, ``subdir="macro"``). Raw shards are written beneath
+    ``{subdir}/{vendor}`` and watermarks
     beneath ``{subdir}/_watermarks/{vendor}``, both under
     ``downloads/{market}/{frequency}/``. The watermark directory is a sibling
     of the raw root rather than inside it because a polars directory scan

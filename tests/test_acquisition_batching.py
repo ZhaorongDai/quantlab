@@ -27,6 +27,7 @@ which a later task's automated command reads as green.
 
 from pathlib import Path
 
+from test_baostock import fake_baostock  # noqa: F401
 from test_binance import mock_binance_http  # noqa: F401
 from test_ken_french import mock_ken_french_http  # noqa: F401
 from test_sec_edgar import mock_sec_xbrl_http  # noqa: F401
@@ -449,6 +450,10 @@ def test_no_concrete_acquisition_subclass_carries_a_not_implemented_placeholder(
 #: AAPL (2020-08), so both PERMNOs have data inside 2008-09-01..2020-08-31 and
 #: the walk's "it actually landed" assertions have something to land.
 _WALK_CONFIG_OVERRIDES = {
+    "BaostockAcquisition": {
+        "market": "cn_equity",
+        "symbols": ("sh.600000",),
+    },
     "BinanceAcquisition": {"market": "crypto_spot", "symbols": ("BTCUSDT", "1000SATSUSDT")},
     # FRED's symbols are series ids, answered by `mock_fred_http`.
     "FredAcquisition": {"symbols": ("DTB3", "DGS10")},
@@ -474,7 +479,7 @@ _WALK_CONFIG_OVERRIDES = {
 def test_every_concrete_acquisition_subclass_reaches_the_vendor_via_fetch_batch(
     mock_tiingo_client, mock_alpaca_client, mock_crsp_session, mock_fred_http,
     mock_binance_http, mock_ken_french_http, mock_sec_xbrl_http, mock_yahoo_http,
-    mock_stooq_http, acquisition_config,
+    mock_stooq_http, fake_baostock, acquisition_config,
 ):
     """SC-1's positive direction: one shared path, walked per subclass.
 

@@ -32,6 +32,7 @@ converts it to a panel.
 | Vendor | Serves | Credentials |
 |---|---|---|
 | `sharadar` | US stock and fund daily prices, fundamentals, valuations, events, insider and 13F holdings, S&P 500 membership, tickers | `SHARADAR_API_KEY` |
+| `baostock` | China A-share daily bars, from BaoStock | none (anonymous login) |
 | `massive` | Every US-equity SIP trade, minute and day aggregates, dividends, short interest and volume, news, 8-K disclosures, IPOs | `MASSIVE_API_KEY`, `MASSIVE_S3_ACCESS_KEY_ID` (`MASSIVE_S3_SECRET_ACCESS_KEY` optional) |
 | `stockfit` | SEC-filing data parsed from EDGAR, on its own identifiers (CIK, CUSIP, fund series): company lists and data dictionaries; quarterly and TTM statement panels as known on each day; as-reported facts, derived metrics, share classes, scores and trends; 17 footnote tables; fund profiles, flows, fees and N-CEN fields; XBRL splits, successions and declared splits and dividends; Congress trades; SEC filing counts and 8-K events; insider transactions; 13D/13G stakes; executive pay and governance; listing, earnings-consensus, IPO, offering, filing-calendar and news-count snapshots; 13F holdings per CUSIP | `STOCKFIT_API_KEY` |
 | `fred` | Interest-rate series such as DTB3, the 3-month Treasury bill rate | none |
@@ -60,12 +61,28 @@ Yahoo and Stooq use public endpoints, not authenticated APIs. Yahoo can rate-lim
 requests, and Stooq can return a browser verification page instead of CSV; the adapter
 reports that as a failed download, not as a missing price history.
 
+### Yahoo Finance
+
+Yahoo's OHLCV is stored unadjusted: the adapter reverses Yahoo's split adjustment using
+every split reported through the time of the request, including splits after the requested
+window. `adjClose` remains Yahoo's adjusted close as of each download, like Tiingo's, so
+it can shift at a refresh join after a later split or dividend. Run `download()` over the
+full window to restate it, or derive adjustments from `divCash` and `splitFactor`.
+
+### BaoStock
+
+Install the optional client with `uv sync --extra baostock` or
+`pip install 'quantlab-py[baostock]'`. BaoStock symbols keep their exchange prefix, such as
+`sh.600000` or `sz.000001`, and this source fetches daily bars only. OHLCV is stored
+unadjusted; `adjClose` is BaoStock's 后复权 close. The adapter uses BaoStock's anonymous
+login and limits downloads to one worker because the client has one global socket.
+
 ### Asking the registry
 
 ```python
 >>> from quantlab.acquisition.base import DataSourceRegistry
 >>> [d.vendor for d in DataSourceRegistry.all()]
-['alpaca', 'binance', 'fred', 'ken_french', 'massive', 'sec_edgar', 'sharadar', 'stockfit', 'stooq', 'tiingo', 'wrds', 'yahoo']
+['alpaca', 'baostock', 'binance', 'fred', 'ken_french', 'massive', 'sec_edgar', 'sharadar', 'stockfit', 'stooq', 'tiingo', 'wrds', 'yahoo']
 >>> wrds = DataSourceRegistry.get("wrds")
 >>> wrds.supports("us_equity", "tick", "nbbo")
 True

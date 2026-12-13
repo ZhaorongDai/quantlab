@@ -40,7 +40,7 @@ Examples
 >>> import quantlab.acquisition.registry
 >>> from quantlab.acquisition.base import DataSourceRegistry
 >>> [d.vendor for d in DataSourceRegistry.all()]
-['alpaca', 'binance', 'fred', 'ken_french', 'massive', 'sec_edgar', 'sharadar', 'stockfit', 'stooq', 'tiingo', 'wrds', 'yahoo']
+['alpaca', 'baostock', 'binance', 'fred', 'ken_french', 'massive', 'sec_edgar', 'sharadar', 'stockfit', 'stooq', 'tiingo', 'wrds', 'yahoo']
 """
 
 import dataclasses
@@ -508,3 +508,4 @@ from quantlab.acquisition import yahoo as _yahoo  # noqa: E402,F401
 from quantlab.acquisition import stooq as _stooq  # noqa: E402,F401
 from quantlab.acquisition import binance as _binance  # noqa: E402,F401
 from quantlab.acquisition import ken_french as _ken_french  # noqa: E402,F401
+from quantlab.acquisition import baostock as _baostock  # noqa: E402,F401
