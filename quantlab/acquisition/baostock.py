@@ -172,9 +172,7 @@ class BaostockAcquisition(SymbolBatchAcquisition):
                     )
                     adjusted_rows = _result_rows(adjusted_result, symbol, "adjusted-close query")
                 finally:
-                    logout = bs.logout()
-                    if logout is not None:
-                        _raise_for_error(logout, symbol, "logout")
+                    bs.logout()
             frames.append(parse_rows(primary_rows, adjusted_rows, symbol))
         return (pl.concat(frames) if frames else pl.DataFrame(schema=RAW_SCHEMA)), None
 

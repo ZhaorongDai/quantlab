@@ -43,7 +43,7 @@ class _Result:
 
 @pytest.fixture
 def fake_baostock(monkeypatch):
-    calls = {"logins": 0, "logouts": 0, "queries": []}
+    calls = {"logins": 0, "logouts": 0, "queries": [], "logout_error_code": None}
     failures = {}
     module = ModuleType("baostock")
 
@@ -55,7 +55,12 @@ def fake_baostock(monkeypatch):
     def logout():
         calls["logouts"] += 1
         print("synthetic logout")
-        return _Result([])
+        error_code = calls["logout_error_code"]
+        return _Result(
+            [],
+            error_code if error_code is not None else "0",
+            "synthetic logout failure",
+        )
 
     def query_history_k_data_plus(
         code, fields, start_date, end_date, *, frequency, adjustflag,
@@ -165,6 +170,40 @@ def test_download_writes_raw_shards_watermark_and_exact_query_parameters(
     assert raw["tradestatus"].to_list() == [0, 1]
     watermark = Path(config.watermark_path) / "sh.600000.json"
     assert json.loads(watermark.read_text())["last_date"] == "2024-01-03"
+
+
+def test_failed_logout_does_not_discard_successful_rows(
+    acquisition_config, fake_baostock,
+):
+    calls, _ = fake_baostock
+    calls["logout_error_code"] = "10001011"
+    config = _config(acquisition_config)
+
+    result = baostock.BaostockAcquisition(config).download().last_result
+
+    assert result.succeeded == ("sh.600000",)
+    assert calls["logins"] == calls["logouts"] == 1
+    shards = list(Path(config.raw_data_dir_path).rglob("*.pqt"))
+    assert len(shards) == 1
+    assert pl.read_parquet(shards[0])["close"].to_list() == [10.5, 10.7]
+    assert (Path(config.watermark_path) / "sh.600000.json").exists()
+
+
+def test_query_error_is_not_masked_by_failed_logout(
+    acquisition_config, fake_baostock,
+):
+    calls, failures = fake_baostock
+    failures["sh.600000"] = "92001"
+    calls["logout_error_code"] = "10001011"
+    acquisition = baostock.BaostockAcquisition(_config(acquisition_config))
+
+    with pytest.raises(baostock.BaostockError) as excinfo:
+        acquisition._fetch_page(("sh.600000",), "2024-01-02", "2024-01-03")
+
+    assert excinfo.value.code == "92001"
+    assert "raw query" in str(excinfo.value)
+    assert "logout" not in str(excinfo.value)
+    assert calls["logins"] == calls["logouts"] == 1
 
 
 def test_client_stdout_is_silenced(acquisition_config, fake_baostock, capsys):
