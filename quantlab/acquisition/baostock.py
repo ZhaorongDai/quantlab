@@ -45,6 +45,21 @@ RAW_SCHEMA = {
 _BAOSTOCK_LOCK = threading.Lock()
 
 
+class _DisconnectDetectingSocket:
+    def __init__(self, socket):
+        self._socket = socket
+        socket.settimeout(60)
+
+    def recv(self, size):
+        data = self._socket.recv(size)
+        if data == b"":
+            raise ConnectionError("BaoStock server closed the socket")
+        return data
+
+    def __getattr__(self, name):
+        return getattr(self._socket, name)
+
+
 class BaostockError(RuntimeError):
     """A per-symbol BaoStock error response."""
 
@@ -140,6 +155,7 @@ class BaostockAcquisition(SymbolBatchAcquisition):
         """Fetch raw and 后复权 closes for each symbol under one client session."""
         try:
             import baostock as bs
+            from baostock.common import context as bs_context, contants as bs_contants
         except ImportError as exc:
             raise ImportError(
                 "BaoStock support requires the optional 'baostock' extra; "
@@ -153,6 +169,10 @@ class BaostockAcquisition(SymbolBatchAcquisition):
                 try:
                     login = bs.login()
                     _raise_for_error(login, symbol, "login")
+                    if bs_context.default_socket is not None:
+                        bs_context.default_socket = _DisconnectDetectingSocket(
+                            bs_context.default_socket
+                        )
                     primary_result = bs.query_history_k_data_plus(
                         symbol,
                         PRICE_FIELDS,

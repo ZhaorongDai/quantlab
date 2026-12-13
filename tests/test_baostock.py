@@ -7,13 +7,15 @@ import sys
 from datetime import datetime
 from math import isnan
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
 
 from quantlab.acquisition import baostock
+
+PAGE_COUNT = 2000
 
 
 def _primary_row(day: str, code: str = "sh.600000") -> list[str]:
@@ -26,30 +28,84 @@ def _primary_row(day: str, code: str = "sh.600000") -> list[str]:
 
 class _Result:
     def __init__(self, rows, error_code="0", error_msg=""):
-        self.rows = rows
+        self.data = rows
         self.error_code = str(error_code)
         self.error_msg = error_msg
         self.index = 0
 
     def next(self):
-        if self.index >= len(self.rows):
+        if self.index >= len(self.data):
             return False
         self.index += 1
         return True
 
     def get_row_data(self):
-        return self.rows[self.index - 1]
+        return self.data[self.index - 1]
+
+
+class _PagedResult(_Result):
+    def __init__(self, rows, next_pages=()):
+        super().__init__(rows)
+        self.next_pages = list(next_pages)
+
+    def next(self):
+        if self.index < len(self.data):
+            self.index += 1
+            return True
+        if len(self.data) != PAGE_COUNT or not self.next_pages:
+            return False
+        self.data = self.next_pages.pop(0)
+        self.index = 0
+        return bool(self.data)
+
+
+class _FakeSocket:
+    def __init__(self, responses=()):
+        self.responses = list(responses)
+        self.timeout = None
+        self.sent = []
+        self.closed = False
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
+
+    def recv(self, size):
+        return self.responses.pop(0)
+
+    def send(self, data):
+        self.sent.append(data)
+        return len(data)
+
+    def close(self):
+        self.closed = True
 
 
 @pytest.fixture
 def fake_baostock(monkeypatch):
-    calls = {"logins": 0, "logouts": 0, "queries": [], "logout_error_code": None}
+    calls = {
+        "logins": 0,
+        "logouts": 0,
+        "queries": [],
+        "logout_error_code": None,
+        "sockets": [],
+    }
     failures = {}
     module = ModuleType("baostock")
+    common = ModuleType("baostock.common")
+    context = ModuleType("baostock.common.context")
+    contants = ModuleType("baostock.common.contants")
+    context.default_socket = None
+    contants.BAOSTOCK_PER_PAGE_COUNT = PAGE_COUNT
+    common.context = context
+    common.contants = contants
+    module.common = common
 
     def login():
         calls["logins"] += 1
         print("synthetic login")
+        socket = _FakeSocket()
+        calls["sockets"].append(socket)
+        context.default_socket = socket
         return _Result([])
 
     def logout():
@@ -86,7 +142,25 @@ def fake_baostock(monkeypatch):
     module.logout = logout
     module.query_history_k_data_plus = query_history_k_data_plus
     monkeypatch.setitem(sys.modules, "baostock", module)
+    monkeypatch.setitem(sys.modules, "baostock.common", common)
+    monkeypatch.setitem(sys.modules, "baostock.common.context", context)
+    monkeypatch.setitem(sys.modules, "baostock.common.contants", contants)
     return calls, failures
+
+
+def test_disconnect_detecting_socket_delegates_and_raises_on_eof():
+    socket = _FakeSocket([b"response", b""])
+
+    proxy = baostock._DisconnectDetectingSocket(socket)
+
+    assert socket.timeout == 60
+    assert proxy.recv(8192) == b"response"
+    proxy.send(b"request")
+    assert socket.sent == [b"request"]
+    with pytest.raises(ConnectionError, match="closed the socket"):
+        proxy.recv(8192)
+    proxy.close()
+    assert socket.closed
 
 
 def _config(acquisition_config, *, symbols=("sh.600000",), end_date="2024-01-03"):
@@ -145,6 +219,7 @@ def test_download_writes_raw_shards_watermark_and_exact_query_parameters(
 
     assert result.succeeded == ("sh.600000",)
     assert calls["logins"] == calls["logouts"] == 1
+    assert calls["sockets"][0].timeout == 60
     assert calls["queries"] == [
         {
             "code": "sh.600000",
@@ -228,20 +303,19 @@ def test_each_symbol_failure_isolated_to_its_own_login_query_logout(
     assert not (Path(config.watermark_path) / "sz.000001.json").exists()
 
 
-def test_network_error_codes_are_transient(acquisition_config):
+def test_network_error_codes_are_transient(acquisition_config, fake_baostock):
+    calls, failures = fake_baostock
+    failures["sh.600000"] = "10002007"
     config = _config(acquisition_config)
     acquisition = baostock.BaostockAcquisition(config)
     with pytest.raises(baostock.BaostockConnectionError) as excinfo:
-        baostock._raise_for_error(
-            SimpleNamespace(error_code="10002007", error_msg="network failure"),
-            "sh.600000",
-            "raw query",
-        )
+        acquisition._fetch_page(("sh.600000",), "2024-01-02", "2024-01-03")
     error = excinfo.value
 
     assert error.code == "10002007"
     assert isinstance(error, ConnectionError)
     assert acquisition._classify_error(error) == "transient"
+    assert calls["queries"][0]["adjustflag"] == "3"
 
 
 def test_source_aware_symbol_validation_in_acquisition_and_inspector(acquisition_config):
