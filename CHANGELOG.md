@@ -6,6 +6,8 @@ compatibility shims or config migrations.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-14)
+
 ### Added
 
 - Key-free sources in `DataSourceRegistry`: `yahoo` and `stooq` (US equity daily bars), `baostock`
