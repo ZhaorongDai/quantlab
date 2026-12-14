@@ -396,7 +396,7 @@ class DataSourceRegistry:
     >>> import quantlab.acquisition.registry
     >>> from quantlab.acquisition.base import DataSourceRegistry
     >>> [d.vendor for d in DataSourceRegistry.all()]
-    ['alpaca', 'fred', 'massive', 'sec_edgar', 'sharadar', 'stockfit', 'tiingo', 'wrds']
+    ['alpaca', 'baostock', 'binance', 'fred', 'ken_french', 'massive', 'sec_edgar', 'sharadar', 'stockfit', 'stooq', 'tiingo', 'wrds', 'yahoo']
     >>> DataSourceRegistry.get("tiingo").display_name
     'Tiingo EOD'
     """
@@ -421,8 +421,7 @@ class DataSourceRegistry:
 
         Examples
         --------
-        >>> len(DataSourceRegistry.all())
-        6
+        >>> import quantlab.acquisition.registry
         >>> DataSourceRegistry.all()[0].vendor
         'alpaca'
         """

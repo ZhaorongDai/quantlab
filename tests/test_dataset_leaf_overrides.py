@@ -95,6 +95,7 @@ LEAF_OVERRIDES: dict[str, dict[str, str]] = {
     },
     "SharadarSP500ConstituentDataset": {},
     "StockDataset": {"_to_kunquant": _EXPORTS_COLUMNS},
+    "BinanceSpotDataset": {},
     "SpotKlineDataset": {"_to_kunquant": "renames the vendor columns to the shared names and exports them"},
     "CrspStockDataset": {
         "_normalize_config": _CHECKS_FIELDS,
@@ -109,6 +110,7 @@ LEAF_OVERRIDES: dict[str, dict[str, str]] = {
         "_to_kunquant": _EXPORTS_COLUMNS,
     },
     "FredRateDataset": {"_normalize_config": _CHECKS_FIELDS},
+    "KenFrenchFactorDataset": {"_to_kunquant": "refuses to export factor returns as price inputs"},
     "MassiveDayBarDataset": {
         "_normalize_config": "refuses symbols: the store holds the whole market",
         "_on_config_installed": "creates the session calendar and " + _DROPS_CACHE,

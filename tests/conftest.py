@@ -118,30 +118,19 @@ def _reset_data_root_override():
     config.set_data_root(None)
 
 
-#: The host no test may reach; the key-free FRED endpoint needs no credential,
-#: so nothing else would stop a forgotten fake from downloading for real.
-FRED_HOST = "fred.stlouisfed.org"
-
-
 @pytest.fixture(autouse=True)
-def _forbid_fred_network(monkeypatch):
-    """No automated test may download from FRED.
-
-    `tests/test_acquisition_batching.py` walks every concrete `SymbolBatchAcquisition`
-    subclass and calls `download()` on it, and FRED needs no key, so a
-    forgotten fake would reach the network silently. `requests` is
-    wrapped so a FRED URL raises `AssertionError`; every other call passes
-    through unchanged. `requests` is imported inside the body, as for the
-    WRDS tripwire, and `quantlab.acquisition.fred` is never imported here.
-    `Session.request` is the method every `requests` entry point ends in
-    (`requests.get`, a `Session`), so all of them are covered.
-    """
+def _forbid_key_free_market_data_network(monkeypatch):
+    """Block key-free market data downloads when a test forgets its fake."""
     import requests
+    from urllib.parse import urlsplit
 
     real_request = requests.Session.request
 
     def guarded_request(self, method, url, *args, **kwargs):
-        if FRED_HOST in str(url):
+        if urlsplit(str(url)).hostname in {
+            "fred.stlouisfed.org", "query1.finance.yahoo.com", "stooq.com", "data.binance.vision",
+            "mba.tuck.dartmouth.edu", "www.sec.gov", "data.sec.gov",
+        }:
             raise AssertionError(f"a test tried to reach {url}")
         return real_request(self, method, url, *args, **kwargs)
 

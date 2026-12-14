@@ -40,9 +40,10 @@ class BinanceCSVHeaders:
     ]
 
 
-#: The markets a dataset or acquisition can belong to. Shared by the config
+#: The markets a dataset or acquisition can belong to: US equities, crypto
+#: spot and China A-share equities (``cn_equity``). Shared by the config
 #: dataclasses, the config factories and the acquisition base class.
-Market = Literal["us_equity", "crypto_spot"]
+Market = Literal["us_equity", "crypto_spot", "cn_equity"]
 
 #: The acquisition frequency of a raw data tree: daily bars, minute bars or
 #: raw tick records.
@@ -141,8 +142,9 @@ class TiingoColumns:
 #: ``<download-dir>/sharadar/<table>/`` instead (``quantlab.dataset.sharadar.tables``).
 #: FRED (``fred``) serves macroeconomic series, such as the Treasury bill rate;
 #: StockFit's pulls live under ``<download-dir>/stockfit/`` (``quantlab.dataset.stockfit.raw``).
-#: SEC EDGAR's quarterly filing indexes live under ``<download-dir>/sec_edgar/`` (``quantlab.dataset.sec_edgar``).
-Vendor = Literal["tiingo", "alpaca", "wrds", "sharadar", "fred", "massive", "stockfit", "sec_edgar"]
+#: SEC EDGAR's quarterly filing indexes live under ``<download-dir>/sec_edgar/`` (``quantlab.dataset.sec_edgar``);
+#: BaoStock's China A-share daily bars use the ``cn_equity`` market.
+Vendor = Literal["tiingo", "alpaca", "wrds", "sharadar", "fred", "massive", "stockfit", "sec_edgar", "yahoo", "stooq", "binance", "ken_french", "baostock"]
 
 #: Hive partition keys of the raw tier, per frequency. One definition, imported
 #: by both the writer (the acquisition base class) and the reader (the stock
@@ -154,8 +156,8 @@ Vendor = Literal["tiingo", "alpaca", "wrds", "sharadar", "fred", "massive", "sto
 #: full-market roster over a decade would otherwise produce tens of millions
 #: of one-row files. For tick data one symbol-day is large enough to justify
 #: its own directory. For the intraday keys the ``date`` value is the
-#: US/Eastern session date, not the naive-UTC date, so a one-trading-day
-#: query does not lose the last hours of the session to the following day;
+#: vendor's session date (US/Eastern for US equity, UTC for Binance),
+#: so a one-trading-day query does not lose the last hours of the session;
 #: timestamp values themselves stay naive UTC.
 #:
 #: The data type (``crsp_daily``, ``nbbo``, ``bars``, ``quotes``, ``trades``)
@@ -186,3 +188,9 @@ RAW_HIVE_KEYS: dict[str, tuple[str, ...]] = {
 TRADEABLE_TICKER_PATTERN = re.compile(
     r"^[A-Z0-9]{1,7}(?:[.-][A-Z0-9]{1,2}){0,2}$"
 )
+
+CRYPTO_SPOT_SYMBOL_PATTERN = re.compile(r"[A-Z0-9]+")
+
+KEN_FRENCH_DATASET_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+SEC_CIK_PATTERN = re.compile(r"[0-9]{1,10}")
+CN_EQUITY_SYMBOL_PATTERN = re.compile(r"(sh|sz)\.[0-9]{6}")

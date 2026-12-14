@@ -8,10 +8,14 @@ Index lines are SYNTHETIC; the header and the line layout are VERBATIM EDGAR.
 from __future__ import annotations
 
 import gzip
+import json
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
+import polars as pl
 import pytest
 
+from quantlab.acquisition import sec_edgar
 from quantlab.acquisition._support.http import HttpResponse
 
 USER_AGENT = "Synthetic research synthetic@example.invalid"  # SYNTHETIC
@@ -253,3 +257,152 @@ def test_the_registry_refreshes_sec_edgar_through_its_descriptor(tmp_path, monke
     sec.indexes[(2024, 2)] = index()
     result = refresh_raw_tier(source, tmp_path, client=sec.client(), start=date(2024, 4, 1))
     assert result.summary() == "2024QTR2: published"
+
+
+@pytest.fixture
+def mock_sec_xbrl_http(monkeypatch):
+    calls = []
+    responses = {}
+    facts = {"facts": {
+        "us-gaap": {"Assets": {"units": {
+            "USD": [
+                {"end": "2023-12-31", "filed": "2024-01-15", "val": 7},
+                {"end": "2024-01-02", "filed": "2024-02-01", "val": 1234, "fy": 2024,
+                 "fp": "Q1", "form": "10-Q", "accn": "0000000123-24-000001",
+                 "start": "2023-10-01"},
+            ],
+            "EUR": [{"filed": "2024-01-03", "val": 12.5}],
+        }}},
+        "dei": {"EntityPublicFloat": {"units": {"USD": [{"end": "2024-01-04", "val": 25}]}}},
+    }}
+
+    def get(url, *, params, headers):
+        assert headers["User-Agent"] == USER_AGENT
+        calls.append(url)
+        if responses.get(url):
+            return responses[url].pop(0)
+        if url == sec_edgar.TICKERS_URL:
+            payload = {"0": {"ticker": "AAPL", "cik_str": 123},
+                       "1": {"ticker": "BRK-B", "cik_str": 456},
+                       "2": {"ticker": "MSFT", "cik_str": 789}}
+        elif url == f"{sec_edgar.COMPANY_FACTS_URL}/CIK0000000999.json":
+            return HttpResponse(404, b"Not Found")
+        else:
+            assert url in {
+                f"{sec_edgar.COMPANY_FACTS_URL}/CIK{cik:010}.json"
+                for cik in (123, 456, 789, 320193)
+            }
+            payload = facts
+        return HttpResponse(200, json.dumps(payload).encode())
+
+    monkeypatch.setenv(sec_edgar.USER_AGENT_ENV, USER_AGENT)
+    monkeypatch.setattr(sec_edgar, "http_transport", get)
+    return calls, responses
+
+
+def test_xbrl_registry_resolves_ciks_and_caches_ticker_directory(tmp_path, mock_sec_xbrl_http):
+    from quantlab.acquisition.base import DataSourceRegistry
+    from quantlab.acquisition.registry import download_symbols
+    from quantlab.config import set_data_root
+
+    calls, _ = mock_sec_xbrl_http
+    set_data_root(tmp_path)
+    source = DataSourceRegistry.get("sec_edgar")
+    factory = source.config_factory_for("us_equity", "1d", "xbrl_facts")
+    config = factory(
+        symbols=("123", "0000000123", "AAPL", "BRK.B"), start_date="2024-01-02",
+        end_date="2024-01-31", kwargs={"max_workers": 4},
+    )
+    assert set(download_symbols(source, config).succeeded) == set(config.symbols)
+    assert calls.count(sec_edgar.TICKERS_URL) == 1
+    assert sum(url.endswith("/CIK0000000123.json") for url in calls) == 3
+    assert sum(url.endswith("/CIK0000000456.json") for url in calls) == 1
+    files = sorted((Path(config.raw_data_dir_path) / "xbrl_facts").glob("month=2024-01/*.pqt"))
+    assert len(files) == 4
+    data = pl.read_parquet(files)
+    assert data.schema == sec_edgar.RAW_SCHEMA
+    aapl = data.filter(pl.col("symbol") == "AAPL").sort("timestamp")
+    assert aapl.row(0, named=True) == {
+        "timestamp": datetime(2024, 1, 2), "symbol": "AAPL", "vendor": "sec_edgar", "cik": "0000000123",
+        "taxonomy": "us-gaap", "tag": "Assets", "unit": "USD", "value": 1234.0, "start": "2023-10-01",
+        "filed": "2024-02-01", "form": "10-Q", "fy": 2024, "fp": "Q1", "accn": "0000000123-24-000001",
+    }
+    assert aapl["timestamp"].to_list() == [datetime(2024, 1, day) for day in (2, 3, 4)]
+    assert aapl["unit"].to_list() == ["USD", "EUR", "USD"]
+    assert aapl["taxonomy"].to_list() == ["us-gaap", "us-gaap", "dei"]
+    assert aapl["start"].to_list() == ["2023-10-01", None, None]
+    assert aapl["fy"].to_list() == [2024, None, None]
+
+
+def test_inspector_coverage_accepts_downloaded_company_facts_cik(
+    tmp_path, mock_sec_xbrl_http,
+):
+    from quantlab.acquisition._support.inspector import SourceInspector
+    from quantlab.acquisition.base import DataSourceRegistry
+    from quantlab.acquisition.registry import download_symbols
+    from quantlab.config import set_data_root
+
+    set_data_root(tmp_path)
+    source = DataSourceRegistry.get("sec_edgar")
+    config = source.config_factory_for("us_equity", "1d", "xbrl_facts")(
+        symbols=("0000320193",), start_date="2024-01-01", end_date="2024-01-31",
+    )
+    assert config.kwargs["data_type"] == "xbrl_facts"
+    assert sec_edgar.SecEdgarXbrlAcquisition(config)._coverage.data_type == "xbrl_facts"
+    assert download_symbols(source, config).succeeded == ("0000320193",)
+
+    report = SourceInspector().coverage(config)
+
+    assert report["pending"] == 0
+    assert report["covered"] == 1
+
+
+@pytest.mark.parametrize("symbol", ("00000000000", "0"))
+def test_xbrl_validation_rejects_invalid_numeric_ciks(
+    acquisition_config, mock_sec_xbrl_http, symbol,
+):
+    from quantlab.acquisition._support.inspector import SourceInspector
+
+    config = acquisition_config(
+        vendor="sec_edgar", symbols=(symbol,), kwargs={"data_type": "xbrl_facts"},
+    )
+    with pytest.raises(ValueError, match="nonzero SEC CIK"):
+        sec_edgar.SecEdgarXbrlAcquisition(config).download()
+    with pytest.raises(ValueError, match="nonzero SEC CIK"):
+        SourceInspector().coverage(config)
+
+
+def test_xbrl_retry_empty_company_and_unknown_ticker(acquisition_config, mock_sec_xbrl_http):
+    calls, responses = mock_sec_xbrl_http
+    url = f"{sec_edgar.COMPANY_FACTS_URL}/CIK0000000123.json"
+    responses[url] = [HttpResponse(429, b"slow down", {"Retry-After": "0"})]
+    cfg = acquisition_config(
+        vendor="sec_edgar", symbols=("123", "999", "UNKNOWN"), kwargs={
+            "data_type": "xbrl_facts", "retry_backoff_seconds": 0,
+        },
+    )
+    result = sec_edgar.SecEdgarXbrlAcquisition(cfg).download().last_result
+    assert set(result.succeeded) == {"123", "999"}
+    assert calls.count(url) == 2
+    assert "Unknown SEC ticker" in result.failures["UNKNOWN"]
+    assert {symbol for file in Path(cfg.raw_data_dir_path).rglob("*.pqt")
+            for symbol in pl.read_parquet(file)["symbol"]} == {"123"}
+
+
+def test_xbrl_requires_user_agent_and_refuses_zarr_conversion(tmp_path, acquisition_config, monkeypatch):
+    from quantlab.acquisition.base import DataSourceRegistry
+    from quantlab.acquisition.registry import convert, download_symbols
+    from quantlab.dataset.config import DatasetConfig
+
+    monkeypatch.delenv(sec_edgar.USER_AGENT_ENV, raising=False)
+    source = DataSourceRegistry.get("sec_edgar")
+    cfg = acquisition_config(vendor="sec_edgar", symbols=("123",), kwargs={"data_type": "xbrl_facts"})
+    with pytest.raises(sec_edgar.SecEdgarCredentialError, match=sec_edgar.USER_AGENT_ENV):
+        download_symbols(source, cfg)
+    ds_cfg = DatasetConfig(
+        market="us_equity", frequency="1d", vendor="sec_edgar",
+        raw_data_dir_path=cfg.raw_data_dir_path, zarr_file_path=str(tmp_path / "facts.zarr"),
+    )
+    with pytest.raises(ValueError, match="no raw-to-Zarr conversion exists"):
+        convert(source, ds_cfg, data_type="xbrl_facts")
+    assert not Path(ds_cfg.zarr_file_path).exists()

@@ -6,6 +6,18 @@ compatibility shims or config migrations.
 
 ## Unreleased
 
+### Added
+
+- Key-free sources in `DataSourceRegistry`: `yahoo` and `stooq` (US equity daily bars), `baostock`
+  (China A-share daily bars through an optional dependency extra), `binance`
+  (spot daily and minute klines from Binance Public Data monthly archives, read by
+  `BinanceSpotDataset`), `ken_french` (Kenneth French daily factor returns, read by
+  `KenFrenchFactorDataset`) and SEC EDGAR XBRL Company Facts (`sec_edgar`, `data_type="xbrl_facts"`,
+  raw only, with each fact's period `start`). A refresh without an end date stops at today, and the
+  Binance and Kenneth French watermarks stop at the latest published bar. Yahoo now stores
+  unadjusted OHLCV, and source-aware symbol validation covers Kenneth French datasets, SEC CIKs
+  and China equity codes during acquisition and inspection.
+
 ### Fixed
 
 - TICKERS and INDICATORS read the same whether a pull labels a table by its legacy code (`SEP`,
